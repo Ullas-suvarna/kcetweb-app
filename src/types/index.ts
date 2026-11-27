@@ -146,23 +146,14 @@ export interface Mentor {
 
 
 export type BookingStatus = 
-
-
   | 'Under Verification' 
-
-
   | 'Waiting for Senior Confirmation' 
-
-
   | 'Confirmed' 
-
-
+  | 'Accepted'
+  | 'Completed'
+  | 'Rejected by Mentor'
   | 'Reschedule Needed' 
-
-
   | 'Declined' 
-
-
   | 'Expired';
 
 
@@ -213,11 +204,10 @@ export interface SeniorChatBooking {
 
 
   adminMessage?: string;
-
-
   rejectionReason?: string;
-
-
+  endChatStatus?: 'Pending' | 'Accepted' | 'Rejected' | 'Continued' | 'Ended' | string;
+  endChatRequestedBy?: string;
+  endChatRequestedAt?: number;
 }
 
 

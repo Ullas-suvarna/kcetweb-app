@@ -689,41 +689,29 @@ export const MentorsTab: React.FC = () => {
 
 
   const handleEndChatSession = async (booking: SeniorChatBooking) => {
-
-
-
-    if (confirm(`End 1-on-1 chat session for ${booking.userName}? This will archive the live room.`)) {
-
-
-
+    if (confirm(`End conversation completely for ${booking.userName}? Both student and mentor will be locked to read-only history.`)) {
       const updated: SeniorChatBooking = {
-
-
-
         ...booking,
-
-
-
         status: 'Expired',
-
-
-
-        adminMessage: 'Mentorship session concluded successfully.'
-
-
-
+        endChatStatus: 'Ended',
+        adminMessage: '1-on-1 Chat Session ended by Admin. Link expired.'
       };
-
-
-
       await saveBooking(updated);
-
-
-
     }
+  };
 
-
-
+  // Action: Continue / Re-open 1-on-1 Chat Session (emergency re-enable)
+  const handleContinueChatSession = async (booking: SeniorChatBooking) => {
+    if (confirm(`Continue / re-open 1-on-1 chat between ${booking.userName} and ${booking.mentorName || 'Mentor'}?`)) {
+      const targetMentor = booking.mentorName || 'Senior Mentor';
+      const updated: SeniorChatBooking = {
+        ...booking,
+        status: 'Confirmed',
+        endChatStatus: 'Continued',
+        adminMessage: `Accepted by Senior Mentor ${targetMentor} (Session continued by Admin)`
+      };
+      await saveBooking(updated);
+    }
   };
 
 
@@ -1576,6 +1564,17 @@ export const MentorsTab: React.FC = () => {
 
 
 
+                    {/* Conversation Completed Banner (when student accepted mentor's End Chat request) */}
+                    {(booking.endChatStatus === 'Accepted' || booking.status === 'Completed') && (
+                      <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-2xl flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-black text-emerald-800">
+                          <span>✅</span>
+                          <span>Conversation Completed — Student accepted End Chat request.</span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-200 text-emerald-900 shrink-0">Action Needed</span>
+                      </div>
+                    )}
+
                     {/* Requested Info Row */}
 
 
@@ -2148,35 +2147,23 @@ export const MentorsTab: React.FC = () => {
 
 
 
-                      {/* Row 3: End 1-on-1 Chat Session (Purple Full Width) */}
-
-
-
-                      <button
-
-
-
-                        onClick={() => handleEndChatSession(booking)}
-
-
-
-                        className="w-full h-12 rounded-2xl bg-[#6B21A8] hover:bg-[#581C87] text-white text-sm font-black shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98"
-
-
-
-                      >
-
-
-
-                        <span>🛑</span>
-
-
-
-                        <span>End 1-on-1 Chat Session</span>
-
-
-
-                      </button>
+                      {/* Row 3: End Conversation & Continue (Emergency Re-open) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button
+                          onClick={() => handleEndChatSession(booking)}
+                          className="h-12 rounded-2xl bg-[#6B21A8] hover:bg-[#581C87] text-white text-sm font-black shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98"
+                        >
+                          <span>🛑</span>
+                          <span>End Conversation</span>
+                        </button>
+                        <button
+                          onClick={() => handleContinueChatSession(booking)}
+                          className="h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98"
+                        >
+                          <span>▶️</span>
+                          <span>Continue Chat</span>
+                        </button>
+                      </div>
 
 
 
