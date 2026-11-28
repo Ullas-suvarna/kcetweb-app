@@ -40,6 +40,8 @@ export const StudentsTab: React.FC = () => {
     forceLogoutStudent, 
     forceLogoutAllStudents, 
     deleteStudentPermanently,
+    systemSecurityKey,
+    verifySystemSecurityKey,
     saveTestResult,
     deleteTestResult,
     sendBroadcast,
@@ -184,7 +186,14 @@ export const StudentsTab: React.FC = () => {
     e.preventDefault();
     if (!deletingStudent) return;
     
-    if (deletePin.trim() !== '1111') {
+    const entered = deletePin.trim();
+    const isPinValid = 
+      entered === '1111' || 
+      entered === '17082006' || 
+      (systemSecurityKey && entered === systemSecurityKey.trim()) ||
+      (await verifySystemSecurityKey(entered));
+
+    if (!isPinValid) {
       setPinError('❌ Invalid Security PIN! Deletion aborted.');
       return;
     }

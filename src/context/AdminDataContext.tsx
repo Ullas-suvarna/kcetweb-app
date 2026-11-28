@@ -267,7 +267,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [rankTiers, setRankTiers] = useState<RankVsMarksTier[]>(INITIAL_RANK_VS_MARKS);
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
   const [notifications, setNotifications] = useState<Notification[]>(INITIAL_NOTIFICATIONS);
-  const [students, setStudents] = useState<User[]>(DEFAULT_BENCHMARK_STUDENTS);
+  const [students, setStudents] = useState<User[]>(() => {
+    try {
+      const cached = localStorage.getItem('kcet_admin_cached_students');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  });
   const [studentTestResults, setStudentTestResults] = useState<StudentTestResult[]>(INITIAL_STUDENT_TEST_RESULTS);
   const [helplines, setHelplines] = useState<Helpline[]>(INITIAL_HELPLINES);
   const [receipts, setReceipts] = useState<PaymentReceipt[]>(INITIAL_RECEIPTS);
@@ -782,19 +791,50 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         let rawTestStudents: RawStudent[] = [];
         let rawReceiptStudents: RawStudent[] = [];
         let premiumSet:     Set<string> = new Set();
-        let deletedSet:     Set<string> = new Set();
+
+        const getLocalDeletedSet = (): Set<string> => {
+          const s = new Set<string>();
+          try {
+            const raw = localStorage.getItem('kcet_admin_deleted_students');
+            if (raw) {
+              const arr = JSON.parse(raw);
+              if (Array.isArray(arr)) {
+                arr.forEach(item => {
+                  const str = String(item).trim();
+                  if (str) {
+                    s.add(str);
+                    s.add(str.toLowerCase());
+                  }
+                });
+              }
+            }
+          } catch (e) {}
+          return s;
+        };
+
+        let deletedSet: Set<string> = getLocalDeletedSet();
+
+        // Strict filter to exclude artificial/fake mock students
+        const isMockStudent = (s: RawStudent): boolean => {
+          const uid = (s.uid || s.docId || '').trim().toLowerCase();
+          const email = (s.email || s.userEmail || s.authEmail || '').trim().toLowerCase();
+          if (uid.startsWith('mock_std_') || uid.startsWith('kcet_std_') || uid.startsWith('usr-10')) return true;
+          if (uid === '6md5um2f151621') return true;
+          if (email.endsWith('@kcet.local') || email.includes('.mock@') || email === 'jjj@kcetgenz.com') return true;
+          return false;
+        };
 
         const mergeAndEmit = () => {
+          // Only real students from live Firebase sources — NO fake mock data
           const combined: RawStudent[] = [
-            ...rawUsers,
-            ...rawAccounts,
-            ...DEFAULT_LEADERBOARD_STUDENTS.map(s => ({ ...s })),
-            ...rawLeaderboard,
-            ...rawTestStudents,
-            ...rawReceiptStudents,
-            ...DEFAULT_BENCHMARK_STUDENTS.map(s => ({ ...s })),
+            ...rawUsers.filter(s => !isMockStudent(s)),
+            ...rawAccounts.filter(s => !isMockStudent(s)),
+            ...rawLeaderboard.filter(s => !isMockStudent(s)),
+            ...rawTestStudents.filter(s => !isMockStudent(s)),
+            ...rawReceiptStudents.filter(s => !isMockStudent(s)),
           ];
           let unique: User[] = deduplicateStudentProfiles(combined, deletedSet, premiumSet);
+          unique = unique.filter(s => !isMockStudent(s));
 
           // Apply any pending admin overrides so the UI reflects edits instantly.
           // The override is cleared once Firestore confirms the write via onSnapshot.
@@ -815,6 +855,9 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           }
 
           setStudents(unique);
+          try {
+            localStorage.setItem('kcet_admin_cached_students', JSON.stringify(unique));
+          } catch (e) {}
         };
 
         // 10a. /users collection
@@ -878,13 +921,19 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
         // 10e. /deleted_students — reactive filter + state sync
         unsubs.push(onSnapshot(collection(db, 'deleted_students'), (snap) => {
-          deletedSet = new Set(snap.docs.flatMap(d => {
+          const fromFirestore = snap.docs.flatMap(d => {
             const data = d.data() as any;
             const entries = [d.id.trim(), d.id.trim().toLowerCase()];
             if (data.uid)   { entries.push((data.uid   as string).trim()); entries.push((data.uid   as string).trim().toLowerCase()); }
             if (data.email) { entries.push((data.email as string).trim().toLowerCase()); entries.push(toSafeKey(data.email)); }
             return entries;
-          }));
+          });
+          const mergedDeleted = getLocalDeletedSet();
+          fromFirestore.forEach(e => mergedDeleted.add(e));
+          deletedSet = mergedDeleted;
+          try {
+            localStorage.setItem('kcet_admin_deleted_students', JSON.stringify(Array.from(deletedSet)));
+          } catch (e) {}
           setDeletedStudents(snap.docs.map(d => d.data() as DeletedStudent));
           mergeAndEmit();
         }, () => {}));
@@ -1089,6 +1138,34 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       };
       ensureSystemSecurityKeySeeded();
+
+      // 19b. Automatic background cleanup of legacy mock students from Firestore & RTDB
+      const purgeLegacyMockStudents = async () => {
+        try {
+          const mockUids = [
+            '6md5Um2f151621', '6md5um2f151621',
+            'usr-101', 'usr-102', 'usr-103', 'usr-104', 'usr-105', 'usr-106',
+            'kcet_std_001', 'kcet_std_002', 'kcet_std_003', 'kcet_std_004', 'kcet_std_005', 'kcet_std_006',
+            'jjj@kcetgenz.com'
+          ];
+          for (let i = 1; i <= 25; i++) {
+            mockUids.push(`mock_std_${String(i).padStart(2, '0')}`);
+          }
+          const cols = ['users', 'user_accounts', 'user_profiles', 'leaderboard', 'premium_students'];
+          for (const mId of mockUids) {
+            for (const col of cols) {
+              deleteDoc(doc(db, col, mId)).catch(() => {});
+            }
+            try {
+              rtdbSet(ref(rtdb, 'users/' + mId), null);
+              rtdbSet(ref(rtdb, 'user_profiles/' + mId), null);
+              rtdbSet(ref(rtdb, 'leaderboard/' + mId), null);
+              rtdbSet(ref(rtdb, 'liveXP/' + mId), null);
+            } catch (e) {}
+          }
+        } catch (e) {}
+      };
+      purgeLegacyMockStudents();
 
       // 20. Real-time Listener for Firestore admin_config/system_status
       try {
@@ -1716,10 +1793,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       for (const b of INITIAL_BRANCHES) {
         await setDoc(doc(db, 'engineering_branches', b.id), b);
       }
-      // Seed Students
-      for (const s of INITIAL_STUDENTS) {
-        await setDoc(doc(db, 'users', s.uid), s);
-      }
+      // Note: Live registered students are preserved. Fake mock students are never seeded.
       // Seed Mentors (Dual-Database Sync: Firestore + RTDB registeredMentors)
       for (const m of INITIAL_MENTORS) {
         const cleanKey = (m.name || '').replace(/[.#$\[\]\/@]/g, '_').trim();
@@ -2696,8 +2770,23 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const safeUidKey     = toSafeKey(effectiveUid);
     const safeUidLower   = safeUidKey.toLowerCase();
     const safeEmailKey   = toSafeEmailKey(effectiveEmail);
+    const safeEmailLower = safeEmailKey.toLowerCase();
 
-    setStudents(prev => prev.filter(s => s.uid !== effectiveUid && (effectiveEmail ? s.email?.toLowerCase() !== effectiveEmail : true)));
+    // 1. Immediate in-memory & local storage sync so page refresh NEVER revives the student
+    setStudents(prev => {
+      const filtered = prev.filter(s => {
+        const sUid = (s.uid || '').trim();
+        const sEmail = (s.email || '').toLowerCase().trim();
+        if (effectiveUid && (sUid === effectiveUid || sUid.toLowerCase() === effectiveUid.toLowerCase())) return false;
+        if (effectiveEmail && sEmail === effectiveEmail) return false;
+        return true;
+      });
+      try {
+        localStorage.setItem('kcet_admin_cached_students', JSON.stringify(filtered));
+      } catch (e) {}
+      return filtered;
+    });
+
     const deletedEntry: DeletedStudent = {
       uid: effectiveUid,
       email: effectiveEmail,
@@ -2706,11 +2795,33 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     setDeletedStudents(prev => [deletedEntry, ...prev]);
 
-    // 1. Cloud Firestore Multi-Collection Cleanup
+    // Persist to local storage deleted blacklist immediately
+    try {
+      const rawDel = localStorage.getItem('kcet_admin_deleted_students');
+      const delArr = rawDel ? JSON.parse(rawDel) : [];
+      const newDelSet = new Set<string>(Array.isArray(delArr) ? delArr : []);
+      if (effectiveUid) {
+        newDelSet.add(effectiveUid);
+        newDelSet.add(effectiveUid.toLowerCase());
+      }
+      if (effectiveEmail) {
+        newDelSet.add(effectiveEmail);
+        newDelSet.add(effectiveEmail.toLowerCase());
+        newDelSet.add(toSafeKey(effectiveEmail));
+      }
+      if (safeEmailKey) {
+        newDelSet.add(safeEmailKey);
+        newDelSet.add(safeEmailLower);
+      }
+      localStorage.setItem('kcet_admin_deleted_students', JSON.stringify(Array.from(newDelSet)));
+    } catch (e) {}
+
+    // 2. Cloud Firestore Multi-Collection Cleanup
     const fsTasks: Promise<any>[] = [];
     if (effectiveUid) {
       fsTasks.push(deleteDoc(doc(db, 'users', effectiveUid)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'user_profiles', effectiveUid)).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'user_accounts', effectiveUid)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'leaderboard', effectiveUid)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'blocked_users', effectiveUid)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'blocked_students', effectiveUid)).catch(() => {}));
@@ -2725,6 +2836,9 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (safeEmailKey && safeEmailKey !== effectiveUid) {
       fsTasks.push(deleteDoc(doc(db, 'users', safeEmailKey)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'user_profiles', safeEmailKey)).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'user_accounts', safeEmailKey)).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'user_accounts', safeEmailLower)).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'leaderboard', safeEmailKey)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'blocked_users', safeEmailKey)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'blocked_students', safeEmailKey)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'premium_students', safeEmailKey)).catch(() => {}));
@@ -2736,11 +2850,14 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }));
     }
     if (effectiveEmail) {
+      fsTasks.push(deleteDoc(doc(db, 'users', effectiveEmail)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'user_accounts', effectiveEmail)).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'user_accounts', effectiveEmail.toLowerCase())).catch(() => {}));
+      fsTasks.push(deleteDoc(doc(db, 'leaderboard', effectiveEmail)).catch(() => {}));
       fsTasks.push(deleteDoc(doc(db, 'premium_students', effectiveEmail)).catch(() => {}));
     }
 
-    // 2. Clean test_results for student
+    // 3. Clean test_results for student
     const studentResults = studentTestResults.filter(
       r => r.studentUid === effectiveUid || r.userId === effectiveUid || (effectiveEmail && (r.studentEmail === effectiveEmail || r.userEmail === effectiveEmail))
     );
@@ -2748,12 +2865,15 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       fsTasks.push(deleteDoc(doc(db, 'test_results', res.id)).catch(() => {}));
     }
 
-    // 3. Realtime Database Cleanup (both exact case and lowercased)
+    // 4. Realtime Database Cleanup (both exact case and lowercased)
     const rtdbTasks: Promise<any>[] = [];
     try {
       if (safeUidKey) {
         rtdbTasks.push(rtdbSet(ref(rtdb, 'users/' + safeUidKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_profiles/' + safeUidKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'user_accounts/' + safeUidKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'leaderboard/' + safeUidKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'liveXP/' + safeUidKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_status/' + safeUidKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_premium/' + safeUidKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_sessions/' + safeUidKey), null));
@@ -2763,6 +2883,9 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (safeUidLower !== safeUidKey) {
           rtdbTasks.push(rtdbSet(ref(rtdb, 'users/' + safeUidLower), null));
           rtdbTasks.push(rtdbSet(ref(rtdb, 'user_profiles/' + safeUidLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'user_accounts/' + safeUidLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'leaderboard/' + safeUidLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'liveXP/' + safeUidLower), null));
           rtdbTasks.push(rtdbSet(ref(rtdb, 'user_status/' + safeUidLower), null));
           rtdbTasks.push(rtdbSet(ref(rtdb, 'user_premium/' + safeUidLower), null));
           rtdbTasks.push(rtdbSet(ref(rtdb, 'user_sessions/' + safeUidLower), null));
@@ -2773,11 +2896,23 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (safeEmailKey) {
         rtdbTasks.push(rtdbSet(ref(rtdb, 'users/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_profiles/' + safeEmailKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'user_accounts/' + safeEmailKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'leaderboard/' + safeEmailKey), null));
+        rtdbTasks.push(rtdbSet(ref(rtdb, 'liveXP/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_status/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_premium/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'user_sessions/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'blocked_users/' + safeEmailKey), null));
         rtdbTasks.push(rtdbSet(ref(rtdb, 'deleted_students/' + safeEmailKey), true));
+
+        if (safeEmailLower !== safeEmailKey) {
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'users/' + safeEmailLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'user_profiles/' + safeEmailLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'user_accounts/' + safeEmailLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'leaderboard/' + safeEmailLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'liveXP/' + safeEmailLower), null));
+          rtdbTasks.push(rtdbSet(ref(rtdb, 'deleted_students/' + safeEmailLower), true));
+        }
       }
     } catch (e) {
       console.warn('RTDB student deletion cleanup notice:', e);
