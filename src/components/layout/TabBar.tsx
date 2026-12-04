@@ -1,12 +1,14 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { isControlEffectivelyPaused } from '../../utils/studentConnectUtils';
 
 export interface TabItem {
   id: string;
   name: string;
   badge: number | string;
   isPendingYellow?: boolean;
+  isAlertRed?: boolean;
   isStudentView?: boolean;
 }
 
@@ -32,8 +34,13 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     colleges,
     branches,
     challenges,
-    isMaintenanceActive
+    isMaintenanceActive,
+    studentConnectControl,
+    studentConnectMessages,
+    studentConnectNowMs
   } = useAdminData();
+
+  const isStudentConnectPaused = isControlEffectivelyPaused(studentConnectControl, studentConnectNowMs);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isMouseDown, setIsMouseDown] = useState(false);
@@ -127,6 +134,14 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
       name: '🛠️ Maintenance',
       badge: isMaintenanceActive ? 'ACTIVE' : 'CONFIG',
       isPendingYellow: isMaintenanceActive
+    },
+    {
+      id: 'student-connect',
+      name: '🌐 Student Connect',
+      badge: isStudentConnectPaused
+        ? `PAUSED • ${studentConnectMessages.length}`
+        : `${studentConnectMessages.length}`,
+      isAlertRed: isStudentConnectPaused
     },
     {
       id: 'student-view',
@@ -243,6 +258,8 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
                 className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full transition-all ${
                   tab.isStudentView
                     ? 'bg-emerald-400 text-slate-950 shadow-sm'
+                    : tab.isAlertRed
+                    ? 'bg-rose-500 text-white shadow-sm animate-pulse'
                     : tab.isPendingYellow
                     ? 'bg-[#FCD34D] text-[#78350F] shadow-sm animate-pulse'
                     : isActive

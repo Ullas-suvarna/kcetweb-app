@@ -11,6 +11,8 @@ import {
   onSnapshot, 
   query, 
   where,
+  orderBy,
+  serverTimestamp as fsServerTimestamp,
   Firestore,
   writeBatch
 } from 'firebase/firestore';
@@ -29,6 +31,11 @@ import {
   set as rtdbSet, 
   get as rtdbGet, 
   update as rtdbUpdate,
+  push as rtdbPush,
+  remove as rtdbRemove,
+  query as rtdbQuery,
+  orderByChild,
+  equalTo,
   onValue, 
   Database 
 } from 'firebase/database';
@@ -77,6 +84,8 @@ export {
   onSnapshot,
   query,
   where,
+  orderBy,
+  fsServerTimestamp,
   writeBatch,
   signInWithEmailAndPassword,
   signOut,
@@ -85,6 +94,11 @@ export {
   rtdbSet,
   rtdbGet,
   rtdbUpdate,
+  rtdbPush,
+  rtdbRemove,
+  rtdbQuery,
+  orderByChild,
+  equalTo,
   onValue
 };
 export type { FirebaseUser };

@@ -1106,5 +1106,73 @@ export interface ChallengeSettings {
   maxWagerXp: number;
 }
 
+// 🌐 Student Connect Management System (1:1 parity with Android Models.kt)
+export interface StudentConnectControlConfig {
+  isChatPaused: boolean;
+  pauseReason: string;
+  pauseEndsAtMillis: number; // 0 = manual pause until resumed; >0 = epoch ms auto-resume
+  pausedBy: string;
+  pausedByRole: 'ADMIN' | 'MENTOR' | string;
+  slowModeSeconds: number; // 0 | 5 | 15 | 30 | 60
+  pinnedNotice: string;
+  updatedAtMillis: number;
+}
+
+export interface StudentConnectBlock {
+  blockKey: string;
+  studentUid: string;
+  studentEmail: string;
+  studentName: string;
+  reason: string;
+  isPermanent: boolean;
+  durationMinutes: number;
+  blockedAtMillis: number;
+  blockedUntilMillis: number; // 0 if permanent
+  blockedBy: string;
+  blockedByRole: 'ADMIN' | 'MENTOR' | string;
+}
+
+export interface StudentConnectMessage {
+  messageId: string;
+  chatId: string; // "student_connect_global"
+  senderId: string;
+  senderEmail: string;
+  senderName: string;
+  senderRole: 'STUDENT' | 'MENTOR' | 'ADMIN' | string;
+  senderTargetRank: string;
+  topicTag: string; // "General" | "Doubts" | "Physics" | "Chemistry" | "Maths" | "Counselling"
+  message: string;
+  replyToMessageId: string;
+  replyToSenderName: string;
+  replyToPreview: string;
+  isPinned: boolean;
+  timestamp: number;
+  sentAt: number;
+  deliveredTo: string[];
+  readBy: string[];
+  messageStatus: 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | string;
+}
+
+export interface StudentConnectMember {
+  memberId: string;
+  uid: string;
+  email: string;
+  name: string;
+  role: 'STUDENT' | 'MENTOR' | 'ADMIN' | string;
+  isActive: boolean;
+  joinedAt: number;
+  lastActiveAt: number;
+}
+
+export interface StudentConnectTypingUser {
+  uid: string;
+  name: string;
+  role: string;
+  isTyping: boolean;
+  lastTypingAt: number;
+  observedAtMs: number;
+}
+
+
 
 

@@ -20,7 +20,12 @@ import {
   BookingStatus,
   OneVsOneChallenge,
   ChallengeQuestionSet,
-  ChallengeSettings
+  ChallengeSettings,
+  StudentConnectControlConfig,
+  StudentConnectBlock,
+  StudentConnectMessage,
+  StudentConnectMember,
+  StudentConnectTypingUser
 } from '../types';
 import {
   INITIAL_QUESTIONS,
@@ -47,7 +52,18 @@ import {
 } from '../services/mockData';
 import { ToastContainer, ToastItem, ToastType } from '../components/common/Toast';
 import { ConfirmModal, ConfirmDialogState } from '../components/common/ConfirmModal';
-import { db, rtdb, auth, signInWithEmailAndPassword, signOut, collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, onSnapshot, writeBatch, ref, rtdbSet, rtdbGet, rtdbUpdate, onValue, ADMIN_IDENTIFIER } from '../services/firebase';
+import { db, rtdb, auth, signInWithEmailAndPassword, signOut, collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, onSnapshot, query, orderBy, fsServerTimestamp, writeBatch, ref, rtdbSet, rtdbGet, rtdbUpdate, rtdbPush, rtdbRemove, rtdbQuery, orderByChild, equalTo, onValue, ADMIN_IDENTIFIER } from '../services/firebase';
+import {
+  STUDENT_CONNECT_ROOT,
+  FS_STUDENT_CONNECT_MESSAGES,
+  FS_STUDENT_CONNECT_MEMBERS,
+  DEFAULT_STUDENT_CONNECT_CONTROL,
+  sanitizeStudentConnectBlockKey,
+  sanitizeRtdbKeyPreservingCase,
+  isBlockCurrentlyActive,
+  normalizeRtdbStringList,
+  maxMessageStatus
+} from '../utils/studentConnectUtils';
 import { deduplicateStudentProfiles, RawStudent } from '../utils/studentDedup';
 import { 
   DEFAULT_SYSTEM_SECURITY_KEY, 
@@ -182,6 +198,30 @@ interface AdminDataContextType {
   deleteChallenge: (id: string) => Promise<void>;
   toggleQuestionSet: (id: string, active: boolean) => Promise<void>;
   updateChallengeSettings: (settings: Partial<ChallengeSettings>) => Promise<void>;
+  // 🌐 Student Connect Moderation
+  studentConnectControl: StudentConnectControlConfig;
+  studentConnectBlocks: StudentConnectBlock[];
+  studentConnectMessages: StudentConnectMessage[];
+  studentConnectMembers: StudentConnectMember[];
+  studentConnectOnlineCount: number;
+  studentConnectTypingText: string;
+  studentConnectNowMs: number;
+  setStudentConnectGlobalPause: (paused: boolean, durationMinutes: number, reason: string) => Promise<boolean>;
+  updateStudentConnectSettings: (slowModeSeconds: number, pinnedNotice: string) => Promise<boolean>;
+  sendOfficialStudentConnectMessage: (message: string, topicTag: string) => Promise<boolean>;
+  deleteStudentConnectMessage: (messageId: string) => Promise<boolean>;
+  togglePinStudentConnectMessage: (messageId: string, isPinned: boolean) => Promise<boolean>;
+  clearAllStudentConnectMessages: () => Promise<boolean>;
+  blockStudentInConnectChat: (params: {
+    uid: string;
+    email: string;
+    name: string;
+    isPermanent: boolean;
+    durationMinutes: number;
+    reason: string;
+  }) => Promise<boolean>;
+  unblockStudentInConnectChat: (blockKey: string) => Promise<boolean>;
+  deleteStudentConnectMessagesByStudent: (uid: string, email: string) => Promise<number>;
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -338,6 +378,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   });
   const [isUpdatingMaintenance, setIsUpdatingMaintenance] = useState(false);
   const [maintenanceNowMs, setMaintenanceNowMs] = useState<number>(() => Date.now() + serverTimeOffsetMs);
+
+  // 🌐 Student Connect Moderation State
+  const [studentConnectControl, setStudentConnectControl] = useState<StudentConnectControlConfig>(DEFAULT_STUDENT_CONNECT_CONTROL);
+  const [studentConnectBlocks, setStudentConnectBlocks] = useState<StudentConnectBlock[]>([]);
+  const [studentConnectMessages, setStudentConnectMessages] = useState<StudentConnectMessage[]>([]);
+  const [studentConnectMembers, setStudentConnectMembers] = useState<StudentConnectMember[]>([]);
+  const [studentConnectOnlineUids, setStudentConnectOnlineUids] = useState<Set<string>>(new Set());
+  const [studentConnectTypingUsers, setStudentConnectTypingUsers] = useState<StudentConnectTypingUser[]>([]);
+  const [studentConnectNowMs, setStudentConnectNowMs] = useState<number>(() => Date.now() + serverTimeOffsetMs);
+  const locallyDeletedStudentConnectIdsRef = useRef<Set<string>>(new Set());
 
   const isMaintenanceActive = isMaintenanceEffectivelyActive(maintenanceConfig, maintenanceNowMs);
   const maintenanceRemainingMillis = getMaintenanceRemainingMillis(maintenanceConfig, maintenanceNowMs);
@@ -818,20 +868,22 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const isMockStudent = (s: RawStudent): boolean => {
           const uid = (s.uid || s.docId || '').trim().toLowerCase();
           const email = (s.email || s.userEmail || s.authEmail || '').trim().toLowerCase();
-          if (uid.startsWith('mock_std_') || uid.startsWith('kcet_std_') || uid.startsWith('usr-10')) return true;
+          if (uid.startsWith('mock_std_') || uid.startsWith('kcet_std_') || uid.startsWith('usr-10') || uid.startsWith('test_') || uid.startsWith('receipt_')) return true;
           if (uid === '6md5um2f151621') return true;
-          if (email.endsWith('@kcet.local') || email.includes('.mock@') || email === 'jjj@kcetgenz.com') return true;
+          if (email.endsWith('@kcet.local') || email.includes('.mock@') || email === 'jjj@kcetgenz.com' || email === 'student@kcetgenz.com') return true;
+          // Must have a real registered email address (containing '@') or phone number
+          if (!email || !email.includes('@')) {
+            if (!s.phone && !s.phoneNumber) return true;
+          }
           return false;
         };
 
         const mergeAndEmit = () => {
-          // Only real students from live Firebase sources — NO fake mock data
+          // Only real registered students from live Firebase sources — NO test/receipt synthesis, NO fake mock data
           const combined: RawStudent[] = [
             ...rawUsers.filter(s => !isMockStudent(s)),
             ...rawAccounts.filter(s => !isMockStudent(s)),
-            ...rawLeaderboard.filter(s => !isMockStudent(s)),
-            ...rawTestStudents.filter(s => !isMockStudent(s)),
-            ...rawReceiptStudents.filter(s => !isMockStudent(s)),
+            ...rawLeaderboard.filter(s => !isMockStudent(s) && (s.email || '').includes('@')),
           ];
           let unique: User[] = deduplicateStudentProfiles(combined, deletedSet, premiumSet);
           unique = unique.filter(s => !isMockStudent(s));
@@ -1146,7 +1198,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             '6md5Um2f151621', '6md5um2f151621',
             'usr-101', 'usr-102', 'usr-103', 'usr-104', 'usr-105', 'usr-106',
             'kcet_std_001', 'kcet_std_002', 'kcet_std_003', 'kcet_std_004', 'kcet_std_005', 'kcet_std_006',
-            'jjj@kcetgenz.com'
+            'jjj@kcetgenz.com', 'student@kcetgenz.com', 'student_kcetgenz_com'
           ];
           for (let i = 1; i <= 25; i++) {
             mockUids.push(`mock_std_${String(i).padStart(2, '0')}`);
@@ -1344,6 +1396,252 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         console.warn('Could not attach RTDB maintenance listener:', e);
       }
 
+      // 26. Student Connect Real-time Listeners (1:1 parity with Android FirebaseRealtimeService)
+      try {
+        // 26a. RTDB Controls: oneToOneChats/student_connect_global/controls
+        const scControlsRef = ref(rtdb, `${STUDENT_CONNECT_ROOT}/controls`);
+        unsubs.push(onValue(scControlsRef, (snap) => {
+          if (!snap.exists()) {
+            setStudentConnectControl(DEFAULT_STUDENT_CONNECT_CONTROL);
+            return;
+          }
+          const v = snap.val() as any;
+          setStudentConnectControl({
+            isChatPaused: Boolean(v?.isChatPaused),
+            pauseReason: String(v?.pauseReason || ''),
+            pauseEndsAtMillis: Number(v?.pauseEndsAtMillis || 0),
+            pausedBy: String(v?.pausedBy || ''),
+            pausedByRole: String(v?.pausedByRole || ''),
+            slowModeSeconds: Number(v?.slowModeSeconds || 0),
+            pinnedNotice: String(v?.pinnedNotice || ''),
+            updatedAtMillis: Number(v?.updatedAtMillis || 0),
+          });
+        }, (err) => console.warn('Student Connect controls listener notice:', err)));
+
+        // 26b. RTDB Blocks: oneToOneChats/student_connect_global/blocks
+        const scBlocksRef = ref(rtdb, `${STUDENT_CONNECT_ROOT}/blocks`);
+        unsubs.push(onValue(scBlocksRef, (snap) => {
+          if (!snap.exists()) {
+            setStudentConnectBlocks([]);
+            return;
+          }
+          const val = snap.val() as Record<string, any>;
+          const list: StudentConnectBlock[] = Object.entries(val || {}).map(([key, b]) => ({
+            blockKey: String(b?.blockKey || key),
+            studentUid: String(b?.studentUid || ''),
+            studentEmail: String(b?.studentEmail || ''),
+            studentName: String(b?.studentName || 'Student'),
+            reason: String(b?.reason || ''),
+            isPermanent: Boolean(b?.isPermanent),
+            durationMinutes: Number(b?.durationMinutes || 0),
+            blockedAtMillis: Number(b?.blockedAtMillis || 0),
+            blockedUntilMillis: Number(b?.blockedUntilMillis || 0),
+            blockedBy: String(b?.blockedBy || ''),
+            blockedByRole: String(b?.blockedByRole || 'ADMIN'),
+          }));
+          setStudentConnectBlocks(list);
+        }, (err) => console.warn('Student Connect blocks listener notice:', err)));
+
+        // 26c. Dual-Storage Messages Merge (Firestore student_connect_messages + RTDB .../messages)
+        let fsMessagesMap = new Map<string, StudentConnectMessage>();
+        let rtdbMessagesMap = new Map<string, StudentConnectMessage>();
+
+        const emitMergedMessages = () => {
+          const allIds = new Set<string>([
+            ...Array.from(fsMessagesMap.keys()),
+            ...Array.from(rtdbMessagesMap.keys()),
+          ]);
+          const merged: StudentConnectMessage[] = [];
+          allIds.forEach((id) => {
+            if (locallyDeletedStudentConnectIdsRef.current.has(id)) return;
+            const fsMsg = fsMessagesMap.get(id);
+            const rtMsg = rtdbMessagesMap.get(id);
+            const base = fsMsg || rtMsg;
+            if (!base) return;
+            const deliveredSet = new Set<string>([
+              ...(fsMsg?.deliveredTo || []),
+              ...(rtMsg?.deliveredTo || []),
+            ]);
+            const readSet = new Set<string>([
+              ...(fsMsg?.readBy || []),
+              ...(rtMsg?.readBy || []),
+            ]);
+            merged.push({
+              ...base,
+              messageId: id,
+              isPinned: Boolean(fsMsg?.isPinned || rtMsg?.isPinned),
+              deliveredTo: Array.from(deliveredSet),
+              readBy: Array.from(readSet),
+              messageStatus: maxMessageStatus(fsMsg?.messageStatus, rtMsg?.messageStatus),
+              timestamp: Number(fsMsg?.timestamp || rtMsg?.timestamp || 0),
+            });
+          });
+          merged.sort((a, b) => (a.timestamp - b.timestamp) || a.messageId.localeCompare(b.messageId));
+          setStudentConnectMessages(merged);
+        };
+
+        const parseMsgTimestamp = (val: any): number => {
+          if (typeof val === 'number') return val;
+          if (val && typeof val.toMillis === 'function') return val.toMillis();
+          if (val && typeof val.seconds === 'number') return val.seconds * 1000;
+          return Number(val || 0);
+        };
+
+        unsubs.push(onSnapshot(query(collection(db, FS_STUDENT_CONNECT_MESSAGES), orderBy('timestamp', 'asc')), (snap) => {
+          const next = new Map<string, StudentConnectMessage>();
+          snap.docs.forEach((d) => {
+            const v = d.data() as any;
+            const id = String(v?.messageId || d.id);
+            next.set(id, {
+              messageId: id,
+              chatId: String(v?.chatId || 'student_connect_global'),
+              senderId: String(v?.senderId || ''),
+              senderEmail: String(v?.senderEmail || ''),
+              senderName: String(v?.senderName || 'Student'),
+              senderRole: String(v?.senderRole || 'STUDENT'),
+              senderTargetRank: String(v?.senderTargetRank || ''),
+              topicTag: String(v?.topicTag || 'General'),
+              message: String(v?.message || ''),
+              replyToMessageId: String(v?.replyToMessageId || ''),
+              replyToSenderName: String(v?.replyToSenderName || ''),
+              replyToPreview: String(v?.replyToPreview || ''),
+              isPinned: Boolean(v?.isPinned),
+              timestamp: parseMsgTimestamp(v?.timestamp),
+              sentAt: parseMsgTimestamp(v?.sentAt || v?.timestamp),
+              deliveredTo: normalizeRtdbStringList(v?.deliveredTo),
+              readBy: normalizeRtdbStringList(v?.readBy),
+              messageStatus: String(v?.messageStatus || 'SENT'),
+            });
+          });
+          fsMessagesMap = next;
+          emitMergedMessages();
+        }, (err) => console.warn('Firestore student_connect_messages listener notice:', err)));
+
+        const scMsgsRtdbRef = ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages`);
+        unsubs.push(onValue(scMsgsRtdbRef, (snap) => {
+          const next = new Map<string, StudentConnectMessage>();
+          if (snap.exists()) {
+            const val = snap.val() as Record<string, any>;
+            Object.entries(val || {}).forEach(([key, v]) => {
+              if (!v || typeof v !== 'object') return;
+              const id = String(v.messageId || key);
+              next.set(id, {
+                messageId: id,
+                chatId: String(v.chatId || 'student_connect_global'),
+                senderId: String(v.senderId || ''),
+                senderEmail: String(v.senderEmail || ''),
+                senderName: String(v.senderName || 'Student'),
+                senderRole: String(v.senderRole || 'STUDENT'),
+                senderTargetRank: String(v.senderTargetRank || ''),
+                topicTag: String(v.topicTag || 'General'),
+                message: String(v.message || ''),
+                replyToMessageId: String(v.replyToMessageId || ''),
+                replyToSenderName: String(v.replyToSenderName || ''),
+                replyToPreview: String(v.replyToPreview || ''),
+                isPinned: Boolean(v.isPinned),
+                timestamp: Number(v.timestamp || 0),
+                sentAt: Number(v.sentAt || v.timestamp || 0),
+                deliveredTo: normalizeRtdbStringList(v.deliveredTo),
+                readBy: normalizeRtdbStringList(v.readBy),
+                messageStatus: String(v.messageStatus || 'SENT'),
+              });
+            });
+          }
+          rtdbMessagesMap = next;
+          emitMergedMessages();
+        }, (err) => console.warn('RTDB student_connect_global/messages listener notice:', err)));
+
+        // 26d. Dual-Storage Members Merge (Firestore student_connect_members + RTDB .../members)
+        let fsMembersMap = new Map<string, StudentConnectMember>();
+        let rtdbMembersMap = new Map<string, StudentConnectMember>();
+        const emitMergedMembers = () => {
+          const merged = new Map<string, StudentConnectMember>();
+          rtdbMembersMap.forEach((m, k) => merged.set(k, m));
+          fsMembersMap.forEach((m, k) => merged.set(k, m));
+          setStudentConnectMembers(Array.from(merged.values()));
+        };
+
+        unsubs.push(onSnapshot(collection(db, FS_STUDENT_CONNECT_MEMBERS), (snap) => {
+          const next = new Map<string, StudentConnectMember>();
+          snap.docs.forEach((d) => {
+            const v = d.data() as any;
+            const id = String(v?.memberId || v?.uid || d.id);
+            next.set(id, {
+              memberId: id,
+              uid: String(v?.uid || d.id),
+              email: String(v?.email || ''),
+              name: String(v?.name || 'Student'),
+              role: String(v?.role || 'STUDENT'),
+              isActive: v?.isActive !== undefined ? Boolean(v.isActive) : true,
+              joinedAt: Number(v?.joinedAt || 0),
+              lastActiveAt: Number(v?.lastActiveAt || 0),
+            });
+          });
+          fsMembersMap = next;
+          emitMergedMembers();
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, `${STUDENT_CONNECT_ROOT}/members`), (snap) => {
+          const next = new Map<string, StudentConnectMember>();
+          if (snap.exists()) {
+            const val = snap.val() as Record<string, any>;
+            Object.entries(val || {}).forEach(([key, v]) => {
+              if (!v || typeof v !== 'object') return;
+              const id = String(v.memberId || v.uid || key);
+              next.set(id, {
+                memberId: id,
+                uid: String(v.uid || key),
+                email: String(v.email || ''),
+                name: String(v.name || 'Student'),
+                role: String(v.role || 'STUDENT'),
+                isActive: v.isActive !== undefined ? Boolean(v.isActive) : true,
+                joinedAt: Number(v.joinedAt || 0),
+                lastActiveAt: Number(v.lastActiveAt || 0),
+              });
+            });
+          }
+          rtdbMembersMap = next;
+          emitMergedMembers();
+        }, () => {}));
+
+        // 26e. RTDB Online Presence & Typing Indicators
+        const presenceQuery = rtdbQuery(ref(rtdb, 'presence'), orderByChild('online'), equalTo(true));
+        unsubs.push(onValue(presenceQuery, (snap) => {
+          const onlineSet = new Set<string>();
+          if (snap.exists()) {
+            const val = snap.val() as Record<string, any>;
+            Object.entries(val || {}).forEach(([uid, v]) => {
+              if (v && v.online === true) {
+                onlineSet.add(uid);
+              }
+            });
+          }
+          setStudentConnectOnlineUids(onlineSet);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, `${STUDENT_CONNECT_ROOT}/typing`), (snap) => {
+          if (!snap.exists()) {
+            setStudentConnectTypingUsers([]);
+            return;
+          }
+          const observedAtMs = Date.now() + serverTimeOffsetMs;
+          const val = snap.val() as Record<string, any>;
+          const list: StudentConnectTypingUser[] = Object.entries(val || {})
+            .map(([key, v]) => ({
+              uid: String(v?.uid || key),
+              name: String(v?.name || 'Student'),
+              role: String(v?.role || 'STUDENT'),
+              isTyping: Boolean(v?.isTyping),
+              lastTypingAt: Number(v?.lastTypingAt || 0),
+              observedAtMs,
+            }))
+            .filter((t) => t.isTyping);
+          setStudentConnectTypingUsers(list);
+        }, () => {}));
+      } catch (e) {
+        console.warn('Could not attach Student Connect listeners:', e);
+      }
+
       setSyncStatus('Connected to Firestore & Realtime DB');
       setIsFirebaseLive(true);
     } catch (e: any) {
@@ -1379,6 +1677,110 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }, 1000);
     return () => clearInterval(interval);
   }, [serverTimeOffsetMs, maintenanceConfig.maintenanceEnabled, maintenanceConfig.maintenanceEndTime]);
+
+  // 1Hz ticker for Student Connect temporary pause & timed student block countdowns + auto-resume
+  const autoResumingPauseRef = useRef(false);
+  useEffect(() => {
+    const now = Date.now() + serverTimeOffsetMs;
+    setStudentConnectNowMs(now);
+
+    const hasTimedPause = studentConnectControl.isChatPaused && studentConnectControl.pauseEndsAtMillis > now;
+    const hasTimedBlock = studentConnectBlocks.some((b) => !b.isPermanent && b.blockedUntilMillis > now);
+
+    // Immediately auto-resume if already expired
+    if (
+      studentConnectControl.isChatPaused &&
+      studentConnectControl.pauseEndsAtMillis > 0 &&
+      now >= studentConnectControl.pauseEndsAtMillis &&
+      !autoResumingPauseRef.current
+    ) {
+      autoResumingPauseRef.current = true;
+      rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/controls`), {
+        ...studentConnectControl,
+        isChatPaused: false,
+        pauseReason: '',
+        pauseEndsAtMillis: 0,
+        pausedBy: '',
+        pausedByRole: '',
+        updatedAtMillis: now,
+      })
+        .catch(() => {})
+        .finally(() => {
+          autoResumingPauseRef.current = false;
+        });
+    }
+
+    if (!hasTimedPause && !hasTimedBlock && studentConnectTypingUsers.length === 0) {
+      return;
+    }
+
+    const interval = setInterval(() => {
+      const tickNow = Date.now() + serverTimeOffsetMs;
+      setStudentConnectNowMs(tickNow);
+
+      if (
+        studentConnectControl.isChatPaused &&
+        studentConnectControl.pauseEndsAtMillis > 0 &&
+        tickNow >= studentConnectControl.pauseEndsAtMillis &&
+        !autoResumingPauseRef.current
+      ) {
+        autoResumingPauseRef.current = true;
+        rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/controls`), {
+          ...studentConnectControl,
+          isChatPaused: false,
+          pauseReason: '',
+          pauseEndsAtMillis: 0,
+          pausedBy: '',
+          pausedByRole: '',
+          updatedAtMillis: tickNow,
+        })
+          .catch(() => {})
+          .finally(() => {
+            autoResumingPauseRef.current = false;
+          });
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [serverTimeOffsetMs, studentConnectControl, studentConnectBlocks, studentConnectTypingUsers.length]);
+
+  // Derived Student Connect live stats (online count & typing text matching Android Models.kt)
+  const studentConnectOnlineCount = React.useMemo(() => {
+    const activePermBlocked = studentConnectBlocks.filter((b) => b.isPermanent);
+    const eligibleMembers = studentConnectMembers.filter((m) => {
+      if (!m.isActive) return false;
+      const role = (m.role || 'STUDENT').toUpperCase();
+      if (role === 'ADMIN' || role === 'MENTOR') return false;
+      const isPermBlocked = activePermBlocked.some(
+        (b) =>
+          (b.studentUid && b.studentUid === m.uid) ||
+          (b.studentEmail && m.email && b.studentEmail.toLowerCase() === m.email.toLowerCase())
+      );
+      return !isPermBlocked;
+    });
+    if (eligibleMembers.length === 0) {
+      return studentConnectOnlineUids.size;
+    }
+    return eligibleMembers.filter(
+      (m) =>
+        studentConnectOnlineUids.has(m.uid) ||
+        studentConnectOnlineUids.has(sanitizeRtdbKeyPreservingCase(m.uid))
+    ).length;
+  }, [studentConnectMembers, studentConnectOnlineUids, studentConnectBlocks]);
+
+  const studentConnectTypingText = React.useMemo(() => {
+    const activeBlocks = studentConnectBlocks.filter((b) => isBlockCurrentlyActive(b, studentConnectNowMs));
+    const activeTypers = studentConnectTypingUsers.filter((t) => {
+      if (!t.isTyping) return false;
+      if (studentConnectNowMs - t.observedAtMs > 15_000) return false;
+      const isBlocked = activeBlocks.some((b) => b.studentUid === t.uid);
+      return !isBlocked;
+    });
+    if (activeTypers.length === 0) return '';
+    if (activeTypers.length === 1) return `${activeTypers[0].name} is typing...`;
+    if (activeTypers.length === 2) return `${activeTypers[0].name} and ${activeTypers[1].name} are typing...`;
+    return `${activeTypers.length} students are typing...`;
+  }, [studentConnectTypingUsers, studentConnectBlocks, studentConnectNowMs]);
   // Admin Login authentication
   const loginAdmin = async (password: string): Promise<boolean> => {
     const ADMIN_MASTER_PASSWORD = 'Ullas@17082006';
@@ -2813,6 +3215,14 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         newDelSet.add(safeEmailKey);
         newDelSet.add(safeEmailLower);
       }
+      if (student?.studentId) {
+        newDelSet.add(student.studentId);
+        newDelSet.add(student.studentId.toLowerCase());
+      }
+      if (student?.formattedStudentId) {
+        newDelSet.add(student.formattedStudentId);
+        newDelSet.add(student.formattedStudentId.toLowerCase());
+      }
       localStorage.setItem('kcet_admin_deleted_students', JSON.stringify(Array.from(newDelSet)));
     } catch (e) {}
 
@@ -2859,11 +3269,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     // 3. Clean test_results for student
     const studentResults = studentTestResults.filter(
-      r => r.studentUid === effectiveUid || r.userId === effectiveUid || (effectiveEmail && (r.studentEmail === effectiveEmail || r.userEmail === effectiveEmail))
+      r => (effectiveUid && (r.studentUid === effectiveUid || r.userId === effectiveUid || (r.studentUid && r.studentUid.startsWith(effectiveUid)) || (r.userId && r.userId.startsWith(effectiveUid)))) ||
+           (effectiveEmail && (r.studentEmail === effectiveEmail || r.userEmail === effectiveEmail))
     );
     for (const res of studentResults) {
       fsTasks.push(deleteDoc(doc(db, 'test_results', res.id)).catch(() => {}));
     }
+    setStudentTestResults(prev => prev.filter(
+      r => !((effectiveUid && (r.studentUid === effectiveUid || r.userId === effectiveUid || (r.studentUid && r.studentUid.startsWith(effectiveUid)) || (r.userId && r.userId.startsWith(effectiveUid)))) ||
+             (effectiveEmail && (r.studentEmail === effectiveEmail || r.userEmail === effectiveEmail)))
+    ));
 
     // 4. Realtime Database Cleanup (both exact case and lowercased)
     const rtdbTasks: Promise<any>[] = [];
@@ -3278,6 +3693,333 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
     notifySuccess('Challenge settings updated and broadcasted to all students.', 'Settings Synced');
   };
+
+  // 🌐 Student Connect Moderation Actions (1:1 parity with Android MainViewModel + FirebaseRealtimeService)
+  const setStudentConnectGlobalPause = async (
+    paused: boolean,
+    durationMinutes: number,
+    reason: string
+  ): Promise<boolean> => {
+    const nowMs = Date.now() + serverTimeOffsetMs;
+    const mins = Math.max(0, Math.floor(durationMinutes || 0));
+    const nextConfig: StudentConnectControlConfig = paused
+      ? {
+          ...studentConnectControl,
+          isChatPaused: true,
+          pauseReason: reason.trim(),
+          pauseEndsAtMillis: mins > 0 ? nowMs + mins * 60_000 : 0,
+          pausedBy: 'KCET Admin',
+          pausedByRole: 'ADMIN',
+          updatedAtMillis: nowMs,
+        }
+      : {
+          ...studentConnectControl,
+          isChatPaused: false,
+          pauseReason: '',
+          pauseEndsAtMillis: 0,
+          pausedBy: '',
+          pausedByRole: '',
+          updatedAtMillis: nowMs,
+        };
+
+    try {
+      await rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/controls`), nextConfig);
+      setStudentConnectControl(nextConfig);
+      if (paused) {
+        notifyWarning(
+          mins > 0
+            ? `Student Connect paused for ${mins} min.`
+            : 'Student Connect paused manually until resumed.',
+          'Chat Paused'
+        );
+      } else {
+        notifySuccess('Student Connect messaging has been resumed.', 'Chat Active');
+      }
+      return true;
+    } catch (err: any) {
+      console.error('setStudentConnectGlobalPause error:', err);
+      notifyError('Failed to update Student Connect pause state: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const updateStudentConnectSettings = async (
+    slowModeSeconds: number,
+    pinnedNotice: string
+  ): Promise<boolean> => {
+    const nowMs = Date.now() + serverTimeOffsetMs;
+    const nextConfig: StudentConnectControlConfig = {
+      ...studentConnectControl,
+      slowModeSeconds: Math.max(0, Number(slowModeSeconds) || 0),
+      pinnedNotice: pinnedNotice.trim(),
+      updatedAtMillis: nowMs,
+    };
+
+    try {
+      await rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/controls`), nextConfig);
+      setStudentConnectControl(nextConfig);
+      notifySuccess('Slow mode and community notice updated across all students.', 'Settings Saved');
+      return true;
+    } catch (err: any) {
+      console.error('updateStudentConnectSettings error:', err);
+      notifyError('Failed to save Student Connect settings: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const sendOfficialStudentConnectMessage = async (
+    message: string,
+    topicTag: string
+  ): Promise<boolean> => {
+    const trimmed = message.trim();
+    if (!trimmed) return false;
+    const nowMs = Date.now() + serverTimeOffsetMs;
+
+    try {
+      const msgListRef = ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages`);
+      const pushedRef = rtdbPush(msgListRef);
+      const msgId = pushedRef.key || `admin_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
+      const senderId = auth.currentUser?.uid || 'admin_ullas';
+
+      // RTDB payload omits deliveredTo/readBy (Android uses maps or empty)
+      const rtdbPayload = {
+        messageId: msgId,
+        chatId: 'student_connect_global',
+        senderId,
+        senderEmail: ADMIN_IDENTIFIER,
+        senderName: 'KCET Admin',
+        senderRole: 'ADMIN',
+        senderTargetRank: '',
+        topicTag: topicTag || 'General',
+        message: trimmed,
+        replyToMessageId: '',
+        replyToSenderName: '',
+        replyToPreview: '',
+        isPinned: false,
+        timestamp: nowMs,
+        sentAt: nowMs,
+        messageStatus: 'SENT',
+      };
+
+      // Firestore payload uses string[] for deliveredTo/readBy and serverTimestamp for sentAt
+      const fsPayload = {
+        ...rtdbPayload,
+        sentAt: fsServerTimestamp(),
+        deliveredTo: [],
+        readBy: [],
+      };
+
+      await Promise.all([
+        rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages/${msgId}`), rtdbPayload),
+        setDoc(doc(db, FS_STUDENT_CONNECT_MESSAGES, msgId), fsPayload),
+      ]);
+
+      notifySuccess('Official ADMIN reply posted to Student Connect.', 'Message Sent');
+      return true;
+    } catch (err: any) {
+      console.error('sendOfficialStudentConnectMessage error:', err);
+      notifyError('Failed to post official reply: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const deleteStudentConnectMessage = async (messageId: string): Promise<boolean> => {
+    if (!messageId) return false;
+    locallyDeletedStudentConnectIdsRef.current.add(messageId);
+    setStudentConnectMessages((prev) => prev.filter((m) => m.messageId !== messageId));
+
+    try {
+      await Promise.all([
+        rtdbRemove(ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages/${messageId}`)).catch(() => {}),
+        deleteDoc(doc(db, FS_STUDENT_CONNECT_MESSAGES, messageId)).catch(() => {}),
+      ]);
+      notifySuccess('Message permanently deleted from Student Connect.', 'Message Deleted');
+      return true;
+    } catch (err: any) {
+      console.error('deleteStudentConnectMessage error:', err);
+      notifyError('Failed to delete message: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const togglePinStudentConnectMessage = async (
+    messageId: string,
+    isPinned: boolean
+  ): Promise<boolean> => {
+    if (!messageId) return false;
+    setStudentConnectMessages((prev) =>
+      prev.map((m) => (m.messageId === messageId ? { ...m, isPinned } : m))
+    );
+
+    try {
+      await Promise.all([
+        rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages/${messageId}/isPinned`), isPinned),
+        updateDoc(doc(db, FS_STUDENT_CONNECT_MESSAGES, messageId), { isPinned }).catch(() => {}),
+      ]);
+      notifySuccess(isPinned ? 'Message pinned to Student Connect.' : 'Message unpinned.', isPinned ? 'Pinned' : 'Unpinned');
+      return true;
+    } catch (err: any) {
+      console.error('togglePinStudentConnectMessage error:', err);
+      notifyError('Failed to update pin status: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const clearAllStudentConnectMessages = async (): Promise<boolean> => {
+    try {
+      studentConnectMessages.forEach((m) => locallyDeletedStudentConnectIdsRef.current.add(m.messageId));
+      setStudentConnectMessages([]);
+
+      // 1. Delete all Firestore docs in chunks of 400
+      const snap = await getDocs(collection(db, FS_STUDENT_CONNECT_MESSAGES));
+      const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = writeBatch(db);
+        docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+
+      // 2. Remove RTDB messages node
+      await rtdbRemove(ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages`));
+
+      notifySuccess('All Student Connect messages have been permanently cleared.', 'Chat Cleared');
+      return true;
+    } catch (err: any) {
+      console.error('clearAllStudentConnectMessages error:', err);
+      notifyError('Failed to clear all messages: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const blockStudentInConnectChat = async (params: {
+    uid: string;
+    email: string;
+    name: string;
+    isPermanent: boolean;
+    durationMinutes: number;
+    reason: string;
+  }): Promise<boolean> => {
+    const nowMs = Date.now() + serverTimeOffsetMs;
+    const rawKey = (params.uid || params.email || params.name || '').trim();
+    const blockKey = sanitizeStudentConnectBlockKey(rawKey);
+    const mins = params.isPermanent ? 0 : Math.max(1, Math.floor(params.durationMinutes || 30));
+
+    const payload: StudentConnectBlock = {
+      blockKey,
+      studentUid: params.uid || '',
+      studentEmail: (params.email || '').toLowerCase().trim(),
+      studentName: params.name || 'Student',
+      reason: (params.reason || '').trim() || 'Spamming / nonsense messages in Student Connect',
+      isPermanent: Boolean(params.isPermanent),
+      durationMinutes: mins,
+      blockedAtMillis: nowMs,
+      blockedUntilMillis: params.isPermanent ? 0 : nowMs + mins * 60_000,
+      blockedBy: 'KCET Admin',
+      blockedByRole: 'ADMIN',
+    };
+
+    try {
+      const tasks: Promise<any>[] = [
+        rtdbSet(ref(rtdb, `${STUDENT_CONNECT_ROOT}/blocks/${blockKey}`), payload),
+      ];
+
+      if (params.isPermanent) {
+        const memberRtdbKey = sanitizeRtdbKeyPreservingCase(params.uid || params.email || blockKey);
+        tasks.push(rtdbRemove(ref(rtdb, `${STUDENT_CONNECT_ROOT}/members/${memberRtdbKey}`)).catch(() => {}));
+        if (memberRtdbKey !== blockKey) {
+          tasks.push(rtdbRemove(ref(rtdb, `${STUDENT_CONNECT_ROOT}/members/${blockKey}`)).catch(() => {}));
+        }
+        if (params.uid) {
+          tasks.push(
+            setDoc(
+              doc(db, FS_STUDENT_CONNECT_MEMBERS, params.uid),
+              { isActive: false, lastActiveAt: nowMs },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      }
+
+      await Promise.all(tasks);
+      notifyWarning(
+        params.isPermanent
+          ? `${payload.studentName} permanently blocked from Student Connect.`
+          : `${payload.studentName} muted for ${mins} minutes.`,
+        params.isPermanent ? 'Student Blocked' : 'Student Muted'
+      );
+      return true;
+    } catch (err: any) {
+      console.error('blockStudentInConnectChat error:', err);
+      notifyError('Failed to block student: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const unblockStudentInConnectChat = async (blockKey: string): Promise<boolean> => {
+    if (!blockKey) return false;
+    try {
+      await rtdbRemove(ref(rtdb, `${STUDENT_CONNECT_ROOT}/blocks/${blockKey}`));
+      setStudentConnectBlocks((prev) => prev.filter((b) => b.blockKey !== blockKey));
+      notifySuccess('Student unblocked and restored to Student Connect.', 'Student Unblocked');
+      return true;
+    } catch (err: any) {
+      console.error('unblockStudentInConnectChat error:', err);
+      notifyError('Failed to unblock student: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const deleteStudentConnectMessagesByStudent = async (
+    uid: string,
+    email: string
+  ): Promise<number> => {
+    const cleanUid = (uid || '').trim().toLowerCase();
+    const cleanEmail = (email || '').trim().toLowerCase();
+
+    const matching = studentConnectMessages.filter((m) => {
+      const mUid = (m.senderId || '').trim().toLowerCase();
+      const mEmail = (m.senderEmail || '').trim().toLowerCase();
+      return (cleanUid && mUid === cleanUid) || (cleanEmail && mEmail === cleanEmail);
+    });
+
+    if (matching.length === 0) {
+      notifyInfo('No messages found for this student in Student Connect.', 'Nothing to Purge');
+      return 0;
+    }
+
+    try {
+      const rtdbUpdates: Record<string, null> = {};
+      matching.forEach((m) => {
+        locallyDeletedStudentConnectIdsRef.current.add(m.messageId);
+        rtdbUpdates[m.messageId] = null;
+      });
+      setStudentConnectMessages((prev) =>
+        prev.filter((m) => !locallyDeletedStudentConnectIdsRef.current.has(m.messageId))
+      );
+
+      // Firestore chunked batch delete (chunks of 400)
+      for (let i = 0; i < matching.length; i += 400) {
+        const batch = writeBatch(db);
+        matching.slice(i, i + 400).forEach((m) => {
+          batch.delete(doc(db, FS_STUDENT_CONNECT_MESSAGES, m.messageId));
+        });
+        await batch.commit();
+      }
+
+      // RTDB multi-path null update
+      await rtdbUpdate(ref(rtdb, `${STUDENT_CONNECT_ROOT}/messages`), rtdbUpdates);
+
+      notifySuccess(
+        `Purged ${matching.length} message(s) by this student from Student Connect.`,
+        'Messages Purged'
+      );
+      return matching.length;
+    } catch (err: any) {
+      console.error('deleteStudentConnectMessagesByStudent error:', err);
+      notifyError('Failed to purge student messages: ' + (err?.message || 'Unknown error'));
+      return 0;
+    }
+  };
   return (
     <AdminDataContext.Provider
       value={{
@@ -3377,7 +4119,24 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isUpdatingMaintenance,
         activateMaintenance,
         extendMaintenance,
-        disableMaintenance
+        disableMaintenance,
+        // 🌐 Student Connect Moderation
+        studentConnectControl,
+        studentConnectBlocks,
+        studentConnectMessages,
+        studentConnectMembers,
+        studentConnectOnlineCount,
+        studentConnectTypingText,
+        studentConnectNowMs,
+        setStudentConnectGlobalPause,
+        updateStudentConnectSettings,
+        sendOfficialStudentConnectMessage,
+        deleteStudentConnectMessage,
+        togglePinStudentConnectMessage,
+        clearAllStudentConnectMessages,
+        blockStudentInConnectChat,
+        unblockStudentInConnectChat,
+        deleteStudentConnectMessagesByStudent
       }}
     >
       {children}
