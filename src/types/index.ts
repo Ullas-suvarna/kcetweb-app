@@ -353,7 +353,8 @@ export type ActionRoute =
 
 
   | 'NAV_PRACTICE'
-  | 'NAV_AI_RECOMMENDATION' 
+  | 'NAV_AI_RECOMMENDATION'
+  | 'NAV_BRANCH_EXPLORER' 
 
 
   | 'NAV_RESOURCES' 
@@ -1260,6 +1261,65 @@ export interface CollegeRecommendationControlConfig {
   districts: string[];
   collegeTypes: string[];
   branches: string[];
+  customButtons: AdminCustomControlButton[];
+  updatedAtMillis: number;
+}
+
+// 🔬 Branch Explorer College Entry (Firestore engineering_branches where entryType == "COLLEGE_ENTRY")
+export interface BranchExplorerCollegeEntry {
+  id: string;
+  branchCode: string;
+  branchName: string;
+  collegeName: string;
+  collegeCode: string;
+  district: string;
+  collegeType: string;
+  naacGrade: string;
+  nirfRank: number;
+  tuitionFeePerYear: number;
+  hostelFeePerYear: number;
+  avgPackageLpa: number;
+  highestPackageLpa: number;
+  placementPercentage: number;
+  imageResUrl: string;
+  logoResUrl: string;
+  websiteUrl: string;
+  mapLocationQuery: string;
+  brochureUrl: string;
+  overview: string;
+  admissionNote: string;
+  categoryCutoffs: Record<string, number>;
+  updatedAtMillis: number;
+}
+
+// 🔬 Branch Explorer Control Config (Firestore admin_config/branch_explorer_control)
+export interface BranchExplorerControlConfig {
+  isFeatureEnabled: boolean;
+  disabledMessage: string;
+  requirePremium: boolean;
+  headerTitle: string;
+  headerSubtitle: string;
+  badgeText: string;
+  adminBannerText: string;
+  showSyncButton: boolean;
+  showBranchDropdown: boolean;
+  showBranchOverviewCard: boolean;
+  showRankInput: boolean;
+  showCategoryFilter: boolean;
+  showDistrictFilter: boolean;
+  showCollegeTypeFilter: boolean;
+  showSearchButton: boolean;
+  showViewAllToggleButton: boolean;
+  showResetFiltersButton: boolean;
+  showExpandDetailsToggle: boolean;
+  showCategoryCutoffsGrid: boolean;
+  showFeesAndPlacements: boolean;
+  showWebsiteButton: boolean;
+  showMapButton: boolean;
+  showBrochureButton: boolean;
+  categories: string[];
+  districts: string[];
+  collegeTypes: string[];
   customButtons: AdminCustomControlButton[];
   updatedAtMillis: number;
 }

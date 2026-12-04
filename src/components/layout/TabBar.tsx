@@ -34,6 +34,7 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     receipts,
     colleges,
     branches,
+    branchExplorerEntries,
     challenges,
     isMaintenanceActive,
     studentConnectControl,
@@ -113,7 +114,7 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     { 
       id: 'branches', 
       name: '🔬 Branch Explorer', 
-      badge: branches.length 
+      badge: `${branches.length} • ${branchExplorerEntries.length}` 
     },
     { 
       id: 'challenges', 

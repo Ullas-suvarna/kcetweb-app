@@ -28,7 +28,9 @@ import {
   StudentConnectTypingUser,
   AdminPricingConfig,
   CutoffRoundDocument,
-  CollegeRecommendationControlConfig
+  CollegeRecommendationControlConfig,
+  BranchExplorerCollegeEntry,
+  BranchExplorerControlConfig
 } from '../types';
 import {
   INITIAL_QUESTIONS,
@@ -254,6 +256,12 @@ interface AdminDataContextType {
   // 🏛️ College Recommendation Admin Center Control Config
   collegeRecControl: CollegeRecommendationControlConfig;
   saveCollegeRecControl: (config: CollegeRecommendationControlConfig) => Promise<boolean>;
+  // 🔬 Branch Explorer Admin Center (Isolated from College Recommendation)
+  branchExplorerEntries: BranchExplorerCollegeEntry[];
+  branchExplorerControl: BranchExplorerControlConfig;
+  saveBranchExplorerEntry: (entry: BranchExplorerCollegeEntry) => Promise<boolean>;
+  deleteBranchExplorerEntry: (id: string) => Promise<boolean>;
+  saveBranchExplorerControl: (config: BranchExplorerControlConfig) => Promise<boolean>;
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -477,6 +485,40 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     updatedAtMillis: 0,
   };
   const [collegeRecControl, setCollegeRecControl] = useState<CollegeRecommendationControlConfig>(DEFAULT_COLLEGE_REC_CONTROL);
+
+  // 🔬 Branch Explorer Admin Center State
+  const DEFAULT_BRANCH_EXPLORER_CONTROL: BranchExplorerControlConfig = {
+    isFeatureEnabled: true,
+    disabledMessage: 'Branch Explorer is currently paused by Admin.',
+    requirePremium: true,
+    headerTitle: 'Engineering Branch Explorer',
+    headerSubtitle: 'Admin Managed Branches & Cutoffs',
+    badgeText: 'LIVE',
+    adminBannerText: '',
+    showSyncButton: true,
+    showBranchDropdown: true,
+    showBranchOverviewCard: true,
+    showRankInput: true,
+    showCategoryFilter: true,
+    showDistrictFilter: true,
+    showCollegeTypeFilter: true,
+    showSearchButton: true,
+    showViewAllToggleButton: true,
+    showResetFiltersButton: true,
+    showExpandDetailsToggle: true,
+    showCategoryCutoffsGrid: true,
+    showFeesAndPlacements: true,
+    showWebsiteButton: true,
+    showMapButton: true,
+    showBrochureButton: true,
+    categories: [],
+    districts: [],
+    collegeTypes: [],
+    customButtons: [],
+    updatedAtMillis: 0,
+  };
+  const [branchExplorerEntries, setBranchExplorerEntries] = useState<BranchExplorerCollegeEntry[]>([]);
+  const [branchExplorerControl, setBranchExplorerControl] = useState<BranchExplorerControlConfig>(DEFAULT_BRANCH_EXPLORER_CONTROL);
 
   const isMaintenanceActive = isMaintenanceEffectivelyActive(maintenanceConfig, maintenanceNowMs);
   const maintenanceRemainingMillis = getMaintenanceRemainingMillis(maintenanceConfig, maintenanceNowMs);
@@ -1298,13 +1340,92 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }, (error) => {
         console.warn('Firestore onSnapshot branch_cutoffs notice:', error);
       }));
-      // 16. Engineering Branches
+      // 16. Engineering Branches & Branch Explorer College Entries (/engineering_branches)
       unsubs.push(onSnapshot(collection(db, 'engineering_branches'), (snap) => {
-        if (!snap.empty) {
-          const list: EngineeringBranch[] = [];
-          snap.forEach(d => list.push({ id: d.id, ...d.data() } as EngineeringBranch));
-          setBranches(list);
+        const branchList: EngineeringBranch[] = [];
+        const entryList: BranchExplorerCollegeEntry[] = [];
+        snap.forEach(d => {
+          const v = d.data() as any;
+          const entryType = String(v?.entryType || '');
+          if (entryType === 'COLLEGE_ENTRY') {
+            const collegeName = String(v?.collegeName || '').trim();
+            const branchCode = String(v?.branchCode || '').toUpperCase().trim();
+            if (!collegeName || !branchCode) return;
+            const rawCutoffs = v?.categoryCutoffs && typeof v.categoryCutoffs === 'object' ? v.categoryCutoffs : {};
+            const cleanCutoffs: Record<string, number> = {};
+            Object.entries(rawCutoffs).forEach(([k, val]) => {
+              const num = Number(val);
+              if (num > 0) cleanCutoffs[k.toUpperCase().trim()] = num;
+            });
+            entryList.push({
+              id: String(v?.id || d.id),
+              branchCode,
+              branchName: String(v?.branchName || branchCode),
+              collegeName,
+              collegeCode: String(v?.collegeCode || ''),
+              district: String(v?.district || ''),
+              collegeType: String(v?.collegeType || ''),
+              naacGrade: String(v?.naacGrade || ''),
+              nirfRank: Number(v?.nirfRank || 0) || 0,
+              tuitionFeePerYear: Number(v?.tuitionFeePerYear || 0) || 0,
+              hostelFeePerYear: Number(v?.hostelFeePerYear || 0) || 0,
+              avgPackageLpa: Number(v?.avgPackageLpa || 0) || 0,
+              highestPackageLpa: Number(v?.highestPackageLpa || 0) || 0,
+              placementPercentage: Number(v?.placementPercentage || 0) || 0,
+              imageResUrl: String(v?.imageResUrl || ''),
+              logoResUrl: String(v?.logoResUrl || ''),
+              websiteUrl: String(v?.websiteUrl || ''),
+              mapLocationQuery: String(v?.mapLocationQuery || ''),
+              brochureUrl: String(v?.brochureUrl || ''),
+              overview: String(v?.overview || ''),
+              admissionNote: String(v?.admissionNote || ''),
+              categoryCutoffs: cleanCutoffs,
+              updatedAtMillis: Number(v?.updatedAtMillis || 0) || 0,
+            });
+          } else {
+            const rawCode = String(v?.branchCode || '').toUpperCase().trim();
+            const rawName = String(v?.branchName || '').trim();
+            if (!rawCode && !rawName) return;
+            branchList.push({
+              id: String(v?.id || d.id),
+              branchCode: rawCode || rawName.slice(0, 4).toUpperCase(),
+              branchName: rawName || rawCode,
+              iconEmoji: String(v?.iconEmoji || '💻') || '💻',
+              category: String(v?.category || '') as any,
+              overview: String(v?.overview || ''),
+              futureDemandLevel: String(v?.futureDemandLevel || ''),
+              futureScope: String(v?.futureScope || ''),
+              careerOpportunities: Array.isArray(v?.careerOpportunities) ? v.careerOpportunities.map(String) : [],
+              higherStudiesOptions: Array.isArray(v?.higherStudiesOptions) ? v.higherStudiesOptions.map(String) : [],
+              requiredSkills: Array.isArray(v?.requiredSkills) ? v.requiredSkills.map(String) : [],
+              avgStartingSalaryLpa: Number(v?.avgStartingSalaryLpa || 0) || 0,
+              topOfferingCollegesCount: Number(v?.topOfferingCollegesCount || 0) || 0,
+              districtOrPlace: String(v?.districtOrPlace || ''),
+            });
+          }
+        });
+        branchList.sort((a, b) => a.branchName.toLowerCase().localeCompare(b.branchName.toLowerCase()));
+        entryList.sort((a, b) => (a.categoryCutoffs?.GM || Number.MAX_SAFE_INTEGER) - (b.categoryCutoffs?.GM || Number.MAX_SAFE_INTEGER));
+        setBranches(branchList);
+        setBranchExplorerEntries(entryList);
+      }, () => {}));
+
+      // 16b. Branch Explorer Control Config (admin_config/branch_explorer_control)
+      unsubs.push(onSnapshot(doc(db, 'admin_config', 'branch_explorer_control'), (snap) => {
+        if (!snap.exists()) {
+          setBranchExplorerControl(DEFAULT_BRANCH_EXPLORER_CONTROL);
+          return;
         }
+        const v = snap.data() as any;
+        setBranchExplorerControl({
+          ...DEFAULT_BRANCH_EXPLORER_CONTROL,
+          ...v,
+          categories: Array.isArray(v?.categories) ? v.categories : [],
+          districts: Array.isArray(v?.districts) ? v.districts : [],
+          collegeTypes: Array.isArray(v?.collegeTypes) ? v.collegeTypes : [],
+          customButtons: Array.isArray(v?.customButtons) ? v.customButtons : [],
+          updatedAtMillis: Number(v?.updatedAtMillis || 0),
+        });
       }, () => {}));
       // Note: deleted_students is now handled inside the three-source student merge block (10c) above.
       // 18. Realtime Database /user_premium (Instant socket listener ~50ms)
@@ -3857,19 +3978,39 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try { await deleteDoc(doc(db, 'branch_cutoffs', id)); } catch (e) {}
     }
   };
-  // 12. Branch Explorer
+  // 12. Branch Explorer (1:1 parity with Android FirebaseService.saveBranch / saveBranchExplorerEntry / saveBranchExplorerControl)
   const saveBranch = async (b: EngineeringBranch) => {
+    const cleanCode = (b.branchCode || '').toUpperCase().trim();
+    const id = (b.id || '').trim() || `br_${cleanCode.toLowerCase()}_${Date.now()}`;
+    const payload = {
+      id,
+      entryType: 'BRANCH',
+      branchCode: cleanCode,
+      branchName: (b.branchName || '').trim(),
+      iconEmoji: (b.iconEmoji || '').trim() || '💻',
+      category: (b.category || '').trim(),
+      overview: (b.overview || '').trim(),
+      futureDemandLevel: (b.futureDemandLevel || '').trim(),
+      futureScope: (b.futureScope || '').trim(),
+      careerOpportunities: Array.isArray(b.careerOpportunities) ? b.careerOpportunities : [],
+      higherStudiesOptions: Array.isArray(b.higherStudiesOptions) ? b.higherStudiesOptions : [],
+      requiredSkills: Array.isArray(b.requiredSkills) ? b.requiredSkills : [],
+      avgStartingSalaryLpa: Number(b.avgStartingSalaryLpa) || 0,
+      topOfferingCollegesCount: 0,
+      districtOrPlace: '',
+      updatedAtMillis: Date.now(),
+    };
     setBranches(prev => {
-      const idx = prev.findIndex(item => item.id === b.id);
+      const idx = prev.findIndex(item => item.id === id);
       if (idx >= 0) {
         const u = [...prev];
-        u[idx] = b;
+        u[idx] = { ...b, id, branchCode: cleanCode };
         return u;
       }
-      return [b, ...prev];
+      return [{ ...b, id, branchCode: cleanCode }, ...prev];
     });
     try {
-      await setDoc(doc(db, 'engineering_branches', b.id), b);
+      await setDoc(doc(db, 'engineering_branches', id), payload);
     } catch (e) {
       console.warn('Saved branch locally', e);
     }
@@ -3878,9 +4019,81 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setBranches(prev => prev.filter(b => b.id !== id));
     try {
       await deleteDoc(doc(db, 'engineering_branches', id));
-      await setDoc(doc(db, 'deleted_branches', id), { branchId: id, deletedAt: Date.now() });
     } catch (e) {
       console.warn('Deleted branch locally', e);
+    }
+  };
+
+  const saveBranchExplorerEntry = async (entry: BranchExplorerCollegeEntry): Promise<boolean> => {
+    const cleanCode = (entry.branchCode || '').toUpperCase().trim();
+    const id = (entry.id || '').trim() || `bec_${cleanCode.toLowerCase()}_${Date.now()}`;
+    const nowMs = Date.now();
+    const cleanCutoffs: Record<string, number> = {};
+    Object.entries(entry.categoryCutoffs || {}).forEach(([k, val]) => {
+      const num = Number(val);
+      if (num > 0) cleanCutoffs[k.toUpperCase().trim()] = num;
+    });
+    const payload = {
+      id,
+      entryType: 'COLLEGE_ENTRY',
+      branchCode: cleanCode,
+      branchName: (entry.branchName || '').trim() || cleanCode,
+      collegeName: (entry.collegeName || '').trim(),
+      collegeCode: (entry.collegeCode || '').trim(),
+      district: (entry.district || '').trim(),
+      collegeType: (entry.collegeType || '').trim(),
+      naacGrade: (entry.naacGrade || '').trim(),
+      nirfRank: Number(entry.nirfRank) || 0,
+      tuitionFeePerYear: Number(entry.tuitionFeePerYear) || 0,
+      hostelFeePerYear: Number(entry.hostelFeePerYear) || 0,
+      avgPackageLpa: Number(entry.avgPackageLpa) || 0,
+      highestPackageLpa: Number(entry.highestPackageLpa) || 0,
+      placementPercentage: Number(entry.placementPercentage) || 0,
+      imageResUrl: (entry.imageResUrl || '').trim(),
+      logoResUrl: '',
+      websiteUrl: (entry.websiteUrl || '').trim(),
+      mapLocationQuery: (entry.mapLocationQuery || '').trim(),
+      brochureUrl: (entry.brochureUrl || '').trim(),
+      overview: (entry.overview || '').trim(),
+      admissionNote: (entry.admissionNote || '').trim(),
+      categoryCutoffs: cleanCutoffs,
+      updatedAtMillis: nowMs,
+    };
+    try {
+      await setDoc(doc(db, 'engineering_branches', id), payload);
+      return true;
+    } catch (err: any) {
+      console.error('saveBranchExplorerEntry error:', err);
+      notifyError('Failed to save Branch Explorer entry: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const deleteBranchExplorerEntry = async (id: string): Promise<boolean> => {
+    setBranchExplorerEntries(prev => prev.filter(e => e.id !== id));
+    try {
+      await deleteDoc(doc(db, 'engineering_branches', id));
+      return true;
+    } catch (err: any) {
+      console.error('deleteBranchExplorerEntry error:', err);
+      notifyError('Failed to delete Branch Explorer entry: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
+
+  const saveBranchExplorerControl = async (config: BranchExplorerControlConfig): Promise<boolean> => {
+    const nextConfig: BranchExplorerControlConfig = {
+      ...config,
+      updatedAtMillis: Date.now(),
+    };
+    setBranchExplorerControl(nextConfig);
+    try {
+      await setDoc(doc(db, 'admin_config', 'branch_explorer_control'), nextConfig);
+      return true;
+    } catch (err: any) {
+      console.error('saveBranchExplorerControl error:', err);
+      notifyError('Failed to save Branch Explorer controls: ' + (err?.message || 'Unknown error'));
+      return false;
     }
   };
 
@@ -4654,7 +4867,13 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         fetchCutoffRoundBase64,
         // 🏛️ College Recommendation Admin Center Control Config
         collegeRecControl,
-        saveCollegeRecControl
+        saveCollegeRecControl,
+        // 🔬 Branch Explorer Admin Center
+        branchExplorerEntries,
+        branchExplorerControl,
+        saveBranchExplorerEntry,
+        deleteBranchExplorerEntry,
+        saveBranchExplorerControl
       }}
     >
       {children}
