@@ -26,7 +26,8 @@ import {
   StudentConnectMessage,
   StudentConnectMember,
   StudentConnectTypingUser,
-  AdminPricingConfig
+  AdminPricingConfig,
+  CutoffRoundDocument
 } from '../types';
 import {
   INITIAL_QUESTIONS,
@@ -232,6 +233,23 @@ interface AdminDataContextType {
     offerDays: number,
     offerReason: string
   ) => Promise<boolean>;
+  // 📊 Previous Year Cutoff Documents (3 Round Slots in rank_vs_marks)
+  cutoffRounds: CutoffRoundDocument[];
+  saveCutoffRound: (params: {
+    roundNumber: number;
+    year: string;
+    description: string;
+    fileName: string;
+    fileExtension: string;
+    mimeType: string;
+    fileSizeBytes: number;
+    fileSizeLabel: string;
+    externalUrl: string;
+    fullBase64?: string | null;
+    preserveExistingFileIfBlank?: boolean;
+  }) => Promise<boolean>;
+  deleteCutoffRound: (roundNumber: number) => Promise<boolean>;
+  fetchCutoffRoundBase64: (round: CutoffRoundDocument) => Promise<string>;
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -413,6 +431,9 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     subscriptionOfferReason: '',
     updatedAtMillis: 0,
   });
+
+  // 📊 Previous Year Cutoff Documents (3 Round Slots)
+  const [cutoffRounds, setCutoffRounds] = useState<CutoffRoundDocument[]>([]);
 
   const isMaintenanceActive = isMaintenanceEffectivelyActive(maintenanceConfig, maintenanceNowMs);
   const maintenanceRemainingMillis = getMaintenanceRemainingMillis(maintenanceConfig, maintenanceNowMs);
@@ -636,12 +657,53 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setDates(list);
         }
       }, () => {}));
-      // 7. Rank vs Marks
+      // 7. Rank vs Marks + Previous Year Cutoff Documents (3 Round Slots)
       unsubs.push(onSnapshot(collection(db, 'rank_vs_marks'), (snap) => {
-        if (!snap.empty) {
-          const list: RankVsMarksTier[] = [];
-          snap.forEach(d => list.push({ id: d.id, ...d.data() } as RankVsMarksTier));
-          setRankTiers(list);
+        const tierList: RankVsMarksTier[] = [];
+        const roundList: CutoffRoundDocument[] = [];
+        snap.forEach(d => {
+          const data = d.data() as any;
+          const docType = String(data?.docType || '');
+          if (docType === 'CUTOFF_ROUND_META') {
+            const rNum = Number(data?.roundNumber || 0);
+            if (rNum >= 1 && rNum <= 3) {
+              const item: CutoffRoundDocument = {
+                id: String(data?.id || d.id),
+                roundNumber: rNum,
+                roundTitle: String(data?.roundTitle || `Round ${rNum} Cutoff`),
+                year: String(data?.year || '2025'),
+                fileName: String(data?.fileName || ''),
+                fileExtension: String(data?.fileExtension || ''),
+                mimeType: String(data?.mimeType || ''),
+                fileSizeBytes: Number(data?.fileSizeBytes || 0),
+                fileSizeLabel: String(data?.fileSizeLabel || ''),
+                description: String(data?.description || ''),
+                externalUrl: String(data?.externalUrl || ''),
+                inlineBase64: String(data?.inlineBase64 || ''),
+                chunkCount: Number(data?.chunkCount || 0),
+                updatedAt: Number(data?.updatedAt || 0),
+                uploadedBy: String(data?.uploadedBy || ''),
+              };
+              const isEmpty =
+                !item.fileName.trim() &&
+                !item.externalUrl.trim() &&
+                !item.inlineBase64.trim() &&
+                item.chunkCount <= 0;
+              if (!isEmpty) {
+                roundList.push(item);
+              }
+            }
+          } else if (
+            !d.id.startsWith('cutoff_round_') &&
+            docType !== 'CUTOFF_ROUND_CHUNK'
+          ) {
+            tierList.push({ id: d.id, ...data } as RankVsMarksTier);
+          }
+        });
+        roundList.sort((a, b) => a.roundNumber - b.roundNumber);
+        setCutoffRounds(roundList);
+        if (tierList.length > 0) {
+          setRankTiers(tierList);
         }
       }, () => {}));
       // 8. Announcements
@@ -4168,6 +4230,149 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return false;
     }
   };
+
+  // 📊 Previous Year Cutoff Documents (3 Round Slots in Firestore rank_vs_marks)
+  const CUTOFF_INLINE_MAX_CHARS = 350_000;
+  const CUTOFF_CHUNK_SIZE_CHARS = 450_000;
+
+  const saveCutoffRound = async (params: {
+    roundNumber: number;
+    year: string;
+    description: string;
+    fileName: string;
+    fileExtension: string;
+    mimeType: string;
+    fileSizeBytes: number;
+    fileSizeLabel: string;
+    externalUrl: string;
+    fullBase64?: string | null;
+    preserveExistingFileIfBlank?: boolean;
+  }): Promise<boolean> => {
+    const roundNum = Math.min(3, Math.max(1, Math.floor(params.roundNumber || 1)));
+    const metaDocId = `cutoff_round_${roundNum}`;
+    const nowMs = Date.now();
+
+    try {
+      const existingSnap = await getDoc(doc(db, 'rank_vs_marks', metaDocId)).catch(() => null);
+      const existingData = existingSnap && existingSnap.exists() ? (existingSnap.data() as any) : null;
+      const previousChunkCount = Number(existingData?.chunkCount || 0);
+
+      let effectiveBase64 = params.fullBase64 || '';
+      let storedInline = '';
+      let newChunkCount = 0;
+
+      let finalFileName = params.fileName;
+      let finalExt = params.fileExtension;
+      let finalMime = params.mimeType;
+      let finalSizeBytes = params.fileSizeBytes;
+      let finalSizeLabel = params.fileSizeLabel;
+
+      // If Admin updated only Year/Note/URL without picking a new file, preserve existing embedded file if present
+      if (!effectiveBase64 && params.preserveExistingFileIfBlank && existingData) {
+        storedInline = String(existingData.inlineBase64 || '');
+        newChunkCount = Number(existingData.chunkCount || 0);
+        if (!finalFileName && existingData.fileName) {
+          finalFileName = String(existingData.fileName || '');
+          finalExt = String(existingData.fileExtension || '');
+          finalMime = String(existingData.mimeType || '');
+          finalSizeBytes = Number(existingData.fileSizeBytes || 0);
+          finalSizeLabel = String(existingData.fileSizeLabel || '');
+        }
+      } else if (effectiveBase64) {
+        if (effectiveBase64.length <= CUTOFF_INLINE_MAX_CHARS) {
+          storedInline = effectiveBase64;
+          newChunkCount = 0;
+        } else {
+          const chunks: string[] = [];
+          for (let i = 0; i < effectiveBase64.length; i += CUTOFF_CHUNK_SIZE_CHARS) {
+            chunks.push(effectiveBase64.slice(i, i + CUTOFF_CHUNK_SIZE_CHARS));
+          }
+          newChunkCount = chunks.length;
+          for (let idx = 0; idx < chunks.length; idx++) {
+            const chunkDocId = `${metaDocId}_chunk_${idx}`;
+            await setDoc(doc(db, 'rank_vs_marks', chunkDocId), {
+              docType: 'CUTOFF_ROUND_CHUNK',
+              roundNumber: roundNum,
+              chunkIndex: idx,
+              data: chunks[idx],
+              updatedAt: nowMs,
+            });
+          }
+        }
+      }
+
+      const metaMap = {
+        docType: 'CUTOFF_ROUND_META',
+        id: metaDocId,
+        roundNumber: roundNum,
+        roundTitle: `Round ${roundNum} Cutoff`,
+        year: (params.year || '').trim() || '2025',
+        fileName: finalFileName,
+        fileExtension: finalExt,
+        mimeType: finalMime,
+        fileSizeBytes: finalSizeBytes,
+        fileSizeLabel: finalSizeLabel,
+        description: (params.description || '').trim(),
+        externalUrl: (params.externalUrl || '').trim(),
+        inlineBase64: storedInline,
+        chunkCount: newChunkCount,
+        updatedAt: nowMs,
+        uploadedBy: auth.currentUser?.email || ADMIN_IDENTIFIER || 'KCET Admin',
+      };
+
+      await setDoc(doc(db, 'rank_vs_marks', metaDocId), metaMap);
+
+      // Clean up leftover chunk documents from a previous larger upload
+      if (previousChunkCount > newChunkCount) {
+        for (let idx = newChunkCount; idx < previousChunkCount; idx++) {
+          await deleteDoc(doc(db, 'rank_vs_marks', `${metaDocId}_chunk_${idx}`)).catch(() => {});
+        }
+      }
+
+      notifySuccess(`Round ${roundNum} cutoff document published to Firebase!`, `Round ${roundNum} Published`);
+      return true;
+    } catch (err: any) {
+      console.error('saveCutoffRound error:', err);
+      notifyError(`Failed to save Round ${roundNum} cutoff: ${err?.message || 'Unknown error'}`);
+      return false;
+    }
+  };
+
+  const deleteCutoffRound = async (roundNumber: number): Promise<boolean> => {
+    const roundNum = Math.min(3, Math.max(1, Math.floor(roundNumber || 1)));
+    const metaDocId = `cutoff_round_${roundNum}`;
+    try {
+      const existingSnap = await getDoc(doc(db, 'rank_vs_marks', metaDocId)).catch(() => null);
+      const chunkCount = existingSnap && existingSnap.exists() ? Number((existingSnap.data() as any)?.chunkCount || 0) : 0;
+
+      await deleteDoc(doc(db, 'rank_vs_marks', metaDocId));
+      for (let idx = 0; idx < chunkCount; idx++) {
+        await deleteDoc(doc(db, 'rank_vs_marks', `${metaDocId}_chunk_${idx}`)).catch(() => {});
+      }
+
+      setCutoffRounds(prev => prev.filter(r => r.roundNumber !== roundNum));
+      notifySuccess(`Round ${roundNum} cutoff document removed and hidden from students.`, `Round ${roundNum} Removed`);
+      return true;
+    } catch (err: any) {
+      console.error('deleteCutoffRound error:', err);
+      notifyError(`Failed to remove Round ${roundNum}: ${err?.message || 'Unknown error'}`);
+      return false;
+    }
+  };
+
+  const fetchCutoffRoundBase64 = async (round: CutoffRoundDocument): Promise<string> => {
+    if (round.inlineBase64) return round.inlineBase64;
+    if (!round.chunkCount || round.chunkCount <= 0) return '';
+    const metaDocId = `cutoff_round_${round.roundNumber}`;
+    const chunkPromises = Array.from({ length: round.chunkCount }, (_, idx) =>
+      getDoc(doc(db, 'rank_vs_marks', `${metaDocId}_chunk_${idx}`)).then(snap => {
+        if (!snap.exists()) throw new Error(`Missing chunk ${idx} for Round ${round.roundNumber}`);
+        return String((snap.data() as any)?.data || '');
+      })
+    );
+    const chunks = await Promise.all(chunkPromises);
+    return chunks.join('');
+  };
   return (
     <AdminDataContext.Provider
       value={{
@@ -4287,7 +4492,12 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         deleteStudentConnectMessagesByStudent,
         // 💰 Admin Pricing & Offer Management
         adminPricing,
-        updateAdminPricingOffer
+        updateAdminPricingOffer,
+        // 📊 Previous Year Cutoff Documents (3 Round Slots)
+        cutoffRounds,
+        saveCutoffRound,
+        deleteCutoffRound,
+        fetchCutoffRoundBase64
       }}
     >
       {children}

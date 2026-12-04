@@ -26,6 +26,7 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     resources,
     dates,
     rankTiers,
+    cutoffRounds,
     announcements,
     notifications,
     students,
@@ -80,8 +81,8 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     },
     { 
       id: 'rank-marks', 
-      name: 'Rank vs Marks', 
-      badge: rankTiers.length 
+      name: '📊 Rank & Cutoffs', 
+      badge: `${cutoffRounds.length}/3 • ${rankTiers.length}` 
     },
     { 
       id: 'announcements', 

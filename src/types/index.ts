@@ -1188,6 +1188,25 @@ export interface AdminPricingConfig {
   updatedAtMillis: number;
 }
 
+// 📊 Previous Year Cutoff Document Slot (Firestore rank_vs_marks/cutoff_round_<1|2|3>)
+export interface CutoffRoundDocument {
+  id: string; // "cutoff_round_1" | "cutoff_round_2" | "cutoff_round_3"
+  roundNumber: number; // 1 | 2 | 3
+  roundTitle: string; // "Round 1 Cutoff"
+  year: string;
+  fileName: string;
+  fileExtension: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  fileSizeLabel: string;
+  description: string;
+  externalUrl: string;
+  inlineBase64: string;
+  chunkCount: number;
+  updatedAt: number;
+  uploadedBy: string;
+}
+
 
 
 
