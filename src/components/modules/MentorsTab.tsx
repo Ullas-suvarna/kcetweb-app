@@ -135,29 +135,53 @@ export const MentorsTab: React.FC = () => {
   const [bookingFilter, setBookingFilter] = useState<'all' | 'pending' | 'confirmed' | 'expired' | 'unassigned'>('all');
 
   // 💰 Admin Pricing & Offer Management State
-  const [chatFromPrice, setChatFromPrice] = useState<string>(String(adminPricing.liveChatFromPrice || 159));
-  const [chatToPrice, setChatToPrice] = useState<string>(String(adminPricing.liveChatToPrice || adminPricing.liveChatPrice || 9));
-  const [chatOfferDays, setChatOfferDays] = useState<string>(String(adminPricing.liveChatOfferDays ?? 3));
-  const [chatOfferReason, setChatOfferReason] = useState<string>(adminPricing.liveChatOfferReason || 'launching ceremony');
+  const [chatFromPrice, setChatFromPrice] = useState<string>(String(adminPricing.liveChatOriginalPrice || 100));
+  const [chatToPrice, setChatToPrice] = useState<string>(String(adminPricing.liveChatPrice || 50));
+  const [chatOfferDays, setChatOfferDays] = useState<string>(String(adminPricing.liveChatOfferDays ?? 0));
+  const [chatOfferReason, setChatOfferReason] = useState<string>(adminPricing.liveChatOfferReason || '');
   const [isSavingChatPrice, setIsSavingChatPrice] = useState<boolean>(false);
 
-  const [subFromPrice, setSubFromPrice] = useState<string>(String(adminPricing.subscriptionFromPrice || 999));
-  const [subToPrice, setSubToPrice] = useState<string>(String(adminPricing.subscriptionToPrice || adminPricing.subscriptionPrice || 29));
-  const [subOfferDays, setSubOfferDays] = useState<string>(String(adminPricing.subscriptionOfferDays ?? 3));
-  const [subOfferReason, setSubOfferReason] = useState<string>(adminPricing.subscriptionOfferReason || 'launching ceremony');
+  const [subFromPrice, setSubFromPrice] = useState<string>(String(adminPricing.subscriptionOriginalPrice || 999));
+  const [subToPrice, setSubToPrice] = useState<string>(String(adminPricing.subscriptionPrice || 299));
+  const [subOfferDays, setSubOfferDays] = useState<string>(String(adminPricing.subscriptionOfferDays ?? 0));
+  const [subOfferReason, setSubOfferReason] = useState<string>(adminPricing.subscriptionOfferReason || '');
   const [isSavingSubPrice, setIsSavingSubPrice] = useState<boolean>(false);
 
   useEffect(() => {
-    setChatFromPrice(String(adminPricing.liveChatFromPrice || 159));
-    setChatToPrice(String(adminPricing.liveChatToPrice || adminPricing.liveChatPrice || 9));
-    setChatOfferDays(String(adminPricing.liveChatOfferDays ?? 3));
-    if (adminPricing.liveChatOfferReason) setChatOfferReason(adminPricing.liveChatOfferReason);
+    setChatFromPrice(String(adminPricing.liveChatOriginalPrice || 100));
+    setChatToPrice(String(adminPricing.liveChatPrice || 50));
+    setChatOfferDays(String(adminPricing.liveChatOfferDays ?? 0));
+    setChatOfferReason(adminPricing.liveChatOfferReason || '');
 
-    setSubFromPrice(String(adminPricing.subscriptionFromPrice || 999));
-    setSubToPrice(String(adminPricing.subscriptionToPrice || adminPricing.subscriptionPrice || 29));
-    setSubOfferDays(String(adminPricing.subscriptionOfferDays ?? 3));
-    if (adminPricing.subscriptionOfferReason) setSubOfferReason(adminPricing.subscriptionOfferReason);
-  }, [adminPricing.updatedAtMillis]);
+    setSubFromPrice(String(adminPricing.subscriptionOriginalPrice || 999));
+    setSubToPrice(String(adminPricing.subscriptionPrice || 299));
+    setSubOfferDays(String(adminPricing.subscriptionOfferDays ?? 0));
+    setSubOfferReason(adminPricing.subscriptionOfferReason || '');
+  }, [
+    adminPricing.liveChatPrice,
+    adminPricing.liveChatOriginalPrice,
+    adminPricing.liveChatOfferDays,
+    adminPricing.liveChatOfferReason,
+    adminPricing.subscriptionPrice,
+    adminPricing.subscriptionOriginalPrice,
+    adminPricing.subscriptionOfferDays,
+    adminPricing.subscriptionOfferReason,
+    adminPricing.updatedAtMillis,
+  ]);
+
+  const nowPricingMs = Date.now();
+  const effectiveLiveChatPrice =
+    adminPricing.liveChatOfferEndsAtMillis > 0 &&
+    nowPricingMs >= adminPricing.liveChatOfferEndsAtMillis &&
+    adminPricing.liveChatOriginalPrice > adminPricing.liveChatPrice
+      ? adminPricing.liveChatOriginalPrice
+      : adminPricing.liveChatPrice;
+  const effectiveSubPrice =
+    adminPricing.subscriptionOfferEndsAtMillis > 0 &&
+    nowPricingMs >= adminPricing.subscriptionOfferEndsAtMillis &&
+    adminPricing.subscriptionOriginalPrice > adminPricing.subscriptionPrice
+      ? adminPricing.subscriptionOriginalPrice
+      : adminPricing.subscriptionPrice;
 
 
 
@@ -1080,7 +1104,7 @@ export const MentorsTab: React.FC = () => {
                 <span>1-to-1 Live Mentorship Chat</span>
               </h3>
               <span className="px-2.5 py-1 rounded-lg bg-sky-100 border border-sky-300 text-sky-900 text-xs font-black">
-                Live: ₹{adminPricing.liveChatPrice}
+                Live: ₹{effectiveLiveChatPrice}
               </span>
             </div>
 
@@ -1180,15 +1204,17 @@ export const MentorsTab: React.FC = () => {
               type="button"
               disabled={isSavingChatPrice}
               onClick={async () => {
-                const f = parseInt(chatFromPrice || '0', 10);
-                const t = parseInt(chatToPrice || '0', 10);
-                const d = parseInt(chatOfferDays || '0', 10);
-                if (!t || t <= 0) {
-                  notifyError('Please enter a valid To Price (> 0).');
+                const newP = parseInt(chatToPrice || '0', 10);
+                const origP = parseInt(chatFromPrice || String(newP), 10);
+                const days = Math.max(0, parseInt(chatOfferDays || '0', 10) || 0);
+                if (!newP || newP <= 0) {
+                  notifyError('Please enter a valid price');
                   return;
                 }
+                const safeOrig = origP >= newP ? origP : newP;
+                if (origP < newP) setChatFromPrice(String(newP));
                 setIsSavingChatPrice(true);
-                await updateAdminPricingOffer('liveChat', f || t, t, d || 0, chatOfferReason);
+                await updateAdminPricingOffer('liveChat', safeOrig, newP, days, chatOfferReason.trim());
                 setIsSavingChatPrice(false);
               }}
               className="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"
@@ -1205,7 +1231,7 @@ export const MentorsTab: React.FC = () => {
                 <span>Premium Subscription Pass</span>
               </h3>
               <span className="px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black">
-                Live: ₹{adminPricing.subscriptionPrice}
+                Live: ₹{effectiveSubPrice}
               </span>
             </div>
 
@@ -1305,15 +1331,17 @@ export const MentorsTab: React.FC = () => {
               type="button"
               disabled={isSavingSubPrice}
               onClick={async () => {
-                const f = parseInt(subFromPrice || '0', 10);
-                const t = parseInt(subToPrice || '0', 10);
-                const d = parseInt(subOfferDays || '0', 10);
-                if (!t || t <= 0) {
-                  notifyError('Please enter a valid To Price (> 0).');
+                const newP = parseInt(subToPrice || '0', 10);
+                const origP = parseInt(subFromPrice || String(newP), 10);
+                const days = Math.max(0, parseInt(subOfferDays || '0', 10) || 0);
+                if (!newP || newP <= 0) {
+                  notifyError('Please enter a valid price');
                   return;
                 }
+                const safeOrig = origP >= newP ? origP : newP;
+                if (origP < newP) setSubFromPrice(String(newP));
                 setIsSavingSubPrice(true);
-                await updateAdminPricingOffer('subscription', f || t, t, d || 0, subOfferReason);
+                await updateAdminPricingOffer('subscription', safeOrig, newP, days, subOfferReason.trim());
                 setIsSavingSubPrice(false);
               }}
               className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"

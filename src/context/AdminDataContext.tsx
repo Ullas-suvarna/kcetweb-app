@@ -399,20 +399,18 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [studentConnectNowMs, setStudentConnectNowMs] = useState<number>(() => Date.now() + serverTimeOffsetMs);
   const locallyDeletedStudentConnectIdsRef = useRef<Set<string>>(new Set());
 
-  // 💰 Admin Pricing & Offer Management State (synced with Firestore & RTDB admin_config/pricing)
+  // 💰 Admin Pricing & Offer Management State (1:1 parity with Android AdminPricingConfig)
   const [adminPricing, setAdminPricing] = useState<AdminPricingConfig>({
-    liveChatPrice: 159,
-    liveChatFromPrice: 159,
-    liveChatToPrice: 9,
-    liveChatOfferDays: 3,
-    liveChatOfferReason: 'launching ceremony',
-    liveChatOfferExpiresAtMillis: 0,
-    subscriptionPrice: 999,
-    subscriptionFromPrice: 999,
-    subscriptionToPrice: 29,
-    subscriptionOfferDays: 3,
-    subscriptionOfferReason: 'launching ceremony',
-    subscriptionOfferExpiresAtMillis: 0,
+    liveChatPrice: 50,
+    liveChatOriginalPrice: 100,
+    liveChatOfferDays: 0,
+    liveChatOfferEndsAtMillis: 0,
+    liveChatOfferReason: '',
+    subscriptionPrice: 299,
+    subscriptionOriginalPrice: 999,
+    subscriptionOfferDays: 0,
+    subscriptionOfferEndsAtMillis: 0,
+    subscriptionOfferReason: '',
     updatedAtMillis: 0,
   });
 
@@ -1671,38 +1669,64 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       // 27. Admin Pricing & Offer Management Listeners (Firestore + RTDB admin_config/pricing)
       try {
-        const applyPricingSnapshot = (v: any) => {
-          if (!v || typeof v !== 'object') return;
-          setAdminPricing((prev) => {
-            const nextChatPrice = Number(v.liveChatPrice ?? v.live_chat_price ?? v.chatPrice ?? prev.liveChatPrice) || prev.liveChatPrice;
-            const nextSubPrice = Number(v.subscriptionPrice ?? v.subscription_price ?? v.subPrice ?? prev.subscriptionPrice) || prev.subscriptionPrice;
-            return {
-              liveChatPrice: nextChatPrice,
-              liveChatFromPrice: Number(v.liveChatFromPrice ?? prev.liveChatFromPrice) || nextChatPrice,
-              liveChatToPrice: Number(v.liveChatToPrice ?? nextChatPrice) || nextChatPrice,
-              liveChatOfferDays: Number(v.liveChatOfferDays ?? prev.liveChatOfferDays) || 0,
-              liveChatOfferReason: String(v.liveChatOfferReason ?? prev.liveChatOfferReason ?? ''),
-              liveChatOfferExpiresAtMillis: Number(v.liveChatOfferExpiresAtMillis ?? prev.liveChatOfferExpiresAtMillis ?? 0),
-              subscriptionPrice: nextSubPrice,
-              subscriptionFromPrice: Number(v.subscriptionFromPrice ?? prev.subscriptionFromPrice) || nextSubPrice,
-              subscriptionToPrice: Number(v.subscriptionToPrice ?? nextSubPrice) || nextSubPrice,
-              subscriptionOfferDays: Number(v.subscriptionOfferDays ?? prev.subscriptionOfferDays) || 0,
-              subscriptionOfferReason: String(v.subscriptionOfferReason ?? prev.subscriptionOfferReason ?? ''),
-              subscriptionOfferExpiresAtMillis: Number(v.subscriptionOfferExpiresAtMillis ?? prev.subscriptionOfferExpiresAtMillis ?? 0),
-              updatedAtMillis: Number(v.updatedAtMillis ?? prev.updatedAtMillis ?? 0),
-            };
-          });
+        let fsPricingCache: AdminPricingConfig | null = null;
+        let rtdbPricingCache: AdminPricingConfig | null = null;
+
+        const parsePricingDoc = (v: any): AdminPricingConfig | null => {
+          if (!v || typeof v !== 'object') return null;
+          const chatPrice = Number(v.liveChatPrice ?? v.live_chat_price ?? v.chatPrice ?? 50) || 50;
+          const chatOrig = Number(v.liveChatOriginalPrice ?? v.live_chat_original_price ?? (chatPrice < 100 ? 100 : chatPrice)) || chatPrice;
+          const subPrice = Number(v.subscriptionPrice ?? v.subscription_price ?? v.subPrice ?? 299) || 299;
+          const subOrig = Number(v.subscriptionOriginalPrice ?? v.subscription_original_price ?? (subPrice < 999 ? 999 : subPrice)) || subPrice;
+          return {
+            liveChatPrice: chatPrice,
+            liveChatOriginalPrice: Math.max(chatPrice, chatOrig),
+            liveChatOfferDays: Number(v.liveChatOfferDays ?? 0) || 0,
+            liveChatOfferEndsAtMillis: Number(v.liveChatOfferEndsAtMillis ?? 0) || 0,
+            liveChatOfferReason: String(v.liveChatOfferReason ?? ''),
+            subscriptionPrice: subPrice,
+            subscriptionOriginalPrice: Math.max(subPrice, subOrig),
+            subscriptionOfferDays: Number(v.subscriptionOfferDays ?? 0) || 0,
+            subscriptionOfferEndsAtMillis: Number(v.subscriptionOfferEndsAtMillis ?? 0) || 0,
+            subscriptionOfferReason: String(v.subscriptionOfferReason ?? ''),
+            updatedAtMillis: Number(v.updatedAtMillis ?? 0) || 0,
+          };
+        };
+
+        const emitFreshestPricing = () => {
+          let resolved: AdminPricingConfig | null = null;
+          if (rtdbPricingCache && fsPricingCache) {
+            if (fsPricingCache.updatedAtMillis > rtdbPricingCache.updatedAtMillis) {
+              resolved = fsPricingCache;
+            } else if (rtdbPricingCache.updatedAtMillis > 0) {
+              resolved = rtdbPricingCache;
+            } else if (fsPricingCache.updatedAtMillis > 0) {
+              resolved = fsPricingCache;
+            } else {
+              resolved = rtdbPricingCache;
+            }
+          } else {
+            resolved = rtdbPricingCache || fsPricingCache;
+          }
+          if (resolved && resolved.liveChatPrice > 0 && resolved.subscriptionPrice > 0) {
+            setAdminPricing((prev) => {
+              if (resolved!.updatedAtMillis === 0 && prev.updatedAtMillis > 0) return prev;
+              return resolved!;
+            });
+          }
         };
 
         unsubs.push(onSnapshot(doc(db, 'admin_config', 'pricing'), (snap) => {
           if (snap.exists()) {
-            applyPricingSnapshot(snap.data());
+            fsPricingCache = parsePricingDoc(snap.data());
+            emitFreshestPricing();
           }
         }, () => {}));
 
         const unsubPricingRtdb = onValue(ref(rtdb, 'admin_config/pricing'), (snap) => {
           if (snap.exists()) {
-            applyPricingSnapshot(snap.val());
+            rtdbPricingCache = parsePricingDoc(snap.val());
+            emitFreshestPricing();
           }
         }, () => {});
         unsubs.push(() => unsubPricingRtdb());
@@ -4097,46 +4121,44 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     offerDays: number,
     offerReason: string
   ): Promise<boolean> => {
-    const cleanFrom = Math.max(1, Math.floor(fromPrice || 0));
-    const cleanTo = Math.max(1, Math.floor(toPrice || 0));
-    const cleanDays = Math.max(0, Math.floor(offerDays || 0));
+    const safeNew = Math.max(1, Math.floor(toPrice || 0));
+    const safeOrig = Math.max(safeNew, Math.floor(fromPrice || safeNew));
+    const safeDays = Math.max(0, Math.floor(offerDays || 0));
     const cleanReason = (offerReason || '').trim();
     const nowMs = Date.now() + serverTimeOffsetMs;
-    const expiresAtMillis = cleanDays > 0 ? nowMs + cleanDays * 86_400_000 : 0;
+    const endsAt = safeDays > 0 ? nowMs + safeDays * 86_400_000 : 0;
 
     const nextPricing: AdminPricingConfig =
       target === 'liveChat'
         ? {
             ...adminPricing,
-            liveChatPrice: cleanTo,
-            liveChatFromPrice: cleanFrom,
-            liveChatToPrice: cleanTo,
-            liveChatOfferDays: cleanDays,
+            liveChatPrice: safeNew,
+            liveChatOriginalPrice: safeOrig,
+            liveChatOfferDays: safeDays,
+            liveChatOfferEndsAtMillis: endsAt,
             liveChatOfferReason: cleanReason,
-            liveChatOfferExpiresAtMillis: expiresAtMillis,
-            updatedAtMillis: nowMs,
+            updatedAtMillis: Date.now(),
           }
         : {
             ...adminPricing,
-            subscriptionPrice: cleanTo,
-            subscriptionFromPrice: cleanFrom,
-            subscriptionToPrice: cleanTo,
-            subscriptionOfferDays: cleanDays,
+            subscriptionPrice: safeNew,
+            subscriptionOriginalPrice: safeOrig,
+            subscriptionOfferDays: safeDays,
+            subscriptionOfferEndsAtMillis: endsAt,
             subscriptionOfferReason: cleanReason,
-            subscriptionOfferExpiresAtMillis: expiresAtMillis,
-            updatedAtMillis: nowMs,
+            updatedAtMillis: Date.now(),
           };
 
     try {
       setAdminPricing(nextPricing);
       await Promise.all([
-        setDoc(doc(db, 'admin_config', 'pricing'), nextPricing, { merge: true }),
         rtdbSet(ref(rtdb, 'admin_config/pricing'), nextPricing),
+        setDoc(doc(db, 'admin_config', 'pricing'), nextPricing),
       ]);
       notifySuccess(
         target === 'liveChat'
-          ? `1-to-1 Chat pricing updated to ₹${cleanTo} everywhere!`
-          : `Premium Pass pricing updated to ₹${cleanTo} everywhere!`,
+          ? `Live Chat updated to ₹${safeNew} across all student accounts!`
+          : `Premium Pass updated to ₹${safeNew} across all student accounts!`,
         'Pricing Synced'
       );
       return true;
