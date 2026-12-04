@@ -25,7 +25,8 @@ import {
   StudentConnectBlock,
   StudentConnectMessage,
   StudentConnectMember,
-  StudentConnectTypingUser
+  StudentConnectTypingUser,
+  AdminPricingConfig
 } from '../types';
 import {
   INITIAL_QUESTIONS,
@@ -222,6 +223,15 @@ interface AdminDataContextType {
   }) => Promise<boolean>;
   unblockStudentInConnectChat: (blockKey: string) => Promise<boolean>;
   deleteStudentConnectMessagesByStudent: (uid: string, email: string) => Promise<number>;
+  // 💰 Admin Pricing & Offer Management
+  adminPricing: AdminPricingConfig;
+  updateAdminPricingOffer: (
+    target: 'liveChat' | 'subscription',
+    fromPrice: number,
+    toPrice: number,
+    offerDays: number,
+    offerReason: string
+  ) => Promise<boolean>;
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -388,6 +398,23 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [studentConnectTypingUsers, setStudentConnectTypingUsers] = useState<StudentConnectTypingUser[]>([]);
   const [studentConnectNowMs, setStudentConnectNowMs] = useState<number>(() => Date.now() + serverTimeOffsetMs);
   const locallyDeletedStudentConnectIdsRef = useRef<Set<string>>(new Set());
+
+  // 💰 Admin Pricing & Offer Management State (synced with Firestore & RTDB admin_config/pricing)
+  const [adminPricing, setAdminPricing] = useState<AdminPricingConfig>({
+    liveChatPrice: 159,
+    liveChatFromPrice: 159,
+    liveChatToPrice: 9,
+    liveChatOfferDays: 3,
+    liveChatOfferReason: 'launching ceremony',
+    liveChatOfferExpiresAtMillis: 0,
+    subscriptionPrice: 999,
+    subscriptionFromPrice: 999,
+    subscriptionToPrice: 29,
+    subscriptionOfferDays: 3,
+    subscriptionOfferReason: 'launching ceremony',
+    subscriptionOfferExpiresAtMillis: 0,
+    updatedAtMillis: 0,
+  });
 
   const isMaintenanceActive = isMaintenanceEffectivelyActive(maintenanceConfig, maintenanceNowMs);
   const maintenanceRemainingMillis = getMaintenanceRemainingMillis(maintenanceConfig, maintenanceNowMs);
@@ -1640,6 +1667,47 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }, () => {}));
       } catch (e) {
         console.warn('Could not attach Student Connect listeners:', e);
+      }
+
+      // 27. Admin Pricing & Offer Management Listeners (Firestore + RTDB admin_config/pricing)
+      try {
+        const applyPricingSnapshot = (v: any) => {
+          if (!v || typeof v !== 'object') return;
+          setAdminPricing((prev) => {
+            const nextChatPrice = Number(v.liveChatPrice ?? v.live_chat_price ?? v.chatPrice ?? prev.liveChatPrice) || prev.liveChatPrice;
+            const nextSubPrice = Number(v.subscriptionPrice ?? v.subscription_price ?? v.subPrice ?? prev.subscriptionPrice) || prev.subscriptionPrice;
+            return {
+              liveChatPrice: nextChatPrice,
+              liveChatFromPrice: Number(v.liveChatFromPrice ?? prev.liveChatFromPrice) || nextChatPrice,
+              liveChatToPrice: Number(v.liveChatToPrice ?? nextChatPrice) || nextChatPrice,
+              liveChatOfferDays: Number(v.liveChatOfferDays ?? prev.liveChatOfferDays) || 0,
+              liveChatOfferReason: String(v.liveChatOfferReason ?? prev.liveChatOfferReason ?? ''),
+              liveChatOfferExpiresAtMillis: Number(v.liveChatOfferExpiresAtMillis ?? prev.liveChatOfferExpiresAtMillis ?? 0),
+              subscriptionPrice: nextSubPrice,
+              subscriptionFromPrice: Number(v.subscriptionFromPrice ?? prev.subscriptionFromPrice) || nextSubPrice,
+              subscriptionToPrice: Number(v.subscriptionToPrice ?? nextSubPrice) || nextSubPrice,
+              subscriptionOfferDays: Number(v.subscriptionOfferDays ?? prev.subscriptionOfferDays) || 0,
+              subscriptionOfferReason: String(v.subscriptionOfferReason ?? prev.subscriptionOfferReason ?? ''),
+              subscriptionOfferExpiresAtMillis: Number(v.subscriptionOfferExpiresAtMillis ?? prev.subscriptionOfferExpiresAtMillis ?? 0),
+              updatedAtMillis: Number(v.updatedAtMillis ?? prev.updatedAtMillis ?? 0),
+            };
+          });
+        };
+
+        unsubs.push(onSnapshot(doc(db, 'admin_config', 'pricing'), (snap) => {
+          if (snap.exists()) {
+            applyPricingSnapshot(snap.data());
+          }
+        }, () => {}));
+
+        const unsubPricingRtdb = onValue(ref(rtdb, 'admin_config/pricing'), (snap) => {
+          if (snap.exists()) {
+            applyPricingSnapshot(snap.val());
+          }
+        }, () => {});
+        unsubs.push(() => unsubPricingRtdb());
+      } catch (e) {
+        console.warn('Could not attach Admin Pricing listeners:', e);
       }
 
       setSyncStatus('Connected to Firestore & Realtime DB');
@@ -4020,6 +4088,64 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return 0;
     }
   };
+
+  // 💰 Admin Pricing & Offer Management (Dual-sync: Firestore + RTDB admin_config/pricing)
+  const updateAdminPricingOffer = async (
+    target: 'liveChat' | 'subscription',
+    fromPrice: number,
+    toPrice: number,
+    offerDays: number,
+    offerReason: string
+  ): Promise<boolean> => {
+    const cleanFrom = Math.max(1, Math.floor(fromPrice || 0));
+    const cleanTo = Math.max(1, Math.floor(toPrice || 0));
+    const cleanDays = Math.max(0, Math.floor(offerDays || 0));
+    const cleanReason = (offerReason || '').trim();
+    const nowMs = Date.now() + serverTimeOffsetMs;
+    const expiresAtMillis = cleanDays > 0 ? nowMs + cleanDays * 86_400_000 : 0;
+
+    const nextPricing: AdminPricingConfig =
+      target === 'liveChat'
+        ? {
+            ...adminPricing,
+            liveChatPrice: cleanTo,
+            liveChatFromPrice: cleanFrom,
+            liveChatToPrice: cleanTo,
+            liveChatOfferDays: cleanDays,
+            liveChatOfferReason: cleanReason,
+            liveChatOfferExpiresAtMillis: expiresAtMillis,
+            updatedAtMillis: nowMs,
+          }
+        : {
+            ...adminPricing,
+            subscriptionPrice: cleanTo,
+            subscriptionFromPrice: cleanFrom,
+            subscriptionToPrice: cleanTo,
+            subscriptionOfferDays: cleanDays,
+            subscriptionOfferReason: cleanReason,
+            subscriptionOfferExpiresAtMillis: expiresAtMillis,
+            updatedAtMillis: nowMs,
+          };
+
+    try {
+      setAdminPricing(nextPricing);
+      await Promise.all([
+        setDoc(doc(db, 'admin_config', 'pricing'), nextPricing, { merge: true }),
+        rtdbSet(ref(rtdb, 'admin_config/pricing'), nextPricing),
+      ]);
+      notifySuccess(
+        target === 'liveChat'
+          ? `1-to-1 Chat pricing updated to ₹${cleanTo} everywhere!`
+          : `Premium Pass pricing updated to ₹${cleanTo} everywhere!`,
+        'Pricing Synced'
+      );
+      return true;
+    } catch (err: any) {
+      console.error('updateAdminPricingOffer error:', err);
+      notifyError('Failed to update pricing: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
   return (
     <AdminDataContext.Provider
       value={{
@@ -4136,7 +4262,10 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         clearAllStudentConnectMessages,
         blockStudentInConnectChat,
         unblockStudentInConnectChat,
-        deleteStudentConnectMessagesByStudent
+        deleteStudentConnectMessagesByStudent,
+        // 💰 Admin Pricing & Offer Management
+        adminPricing,
+        updateAdminPricingOffer
       }}
     >
       {children}

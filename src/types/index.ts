@@ -1173,6 +1173,23 @@ export interface StudentConnectTypingUser {
   observedAtMs: number;
 }
 
+// 💰 Admin Pricing & Offer Management (Firestore & RTDB admin_config/pricing)
+export interface AdminPricingConfig {
+  liveChatPrice: number;
+  liveChatFromPrice: number;
+  liveChatToPrice: number;
+  liveChatOfferDays: number;
+  liveChatOfferReason: string;
+  liveChatOfferExpiresAtMillis: number;
+  subscriptionPrice: number;
+  subscriptionFromPrice: number;
+  subscriptionToPrice: number;
+  subscriptionOfferDays: number;
+  subscriptionOfferReason: string;
+  subscriptionOfferExpiresAtMillis: number;
+  updatedAtMillis: number;
+}
+
 
 
 

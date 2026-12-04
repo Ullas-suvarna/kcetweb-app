@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 
 
@@ -108,7 +108,7 @@ export const MentorsTab: React.FC = () => {
 
 
 
-  const { mentors, bookings, saveMentor, deleteMentor, saveBooking, deleteBooking, sendBroadcast, notifySuccess, notifyError, notifyWarning, notifyInfo, requestConfirm } = useAdminData();
+  const { mentors, bookings, saveMentor, deleteMentor, saveBooking, deleteBooking, sendBroadcast, notifySuccess, notifyError, notifyWarning, notifyInfo, requestConfirm, adminPricing, updateAdminPricingOffer } = useAdminData();
 
 
 
@@ -132,7 +132,32 @@ export const MentorsTab: React.FC = () => {
 
 
 
-  const [bookingFilter, setBookingFilter] = useState<'all' | 'pending' | 'confirmed' | 'unassigned'>('all');
+  const [bookingFilter, setBookingFilter] = useState<'all' | 'pending' | 'confirmed' | 'expired' | 'unassigned'>('all');
+
+  // 💰 Admin Pricing & Offer Management State
+  const [chatFromPrice, setChatFromPrice] = useState<string>(String(adminPricing.liveChatFromPrice || 159));
+  const [chatToPrice, setChatToPrice] = useState<string>(String(adminPricing.liveChatToPrice || adminPricing.liveChatPrice || 9));
+  const [chatOfferDays, setChatOfferDays] = useState<string>(String(adminPricing.liveChatOfferDays ?? 3));
+  const [chatOfferReason, setChatOfferReason] = useState<string>(adminPricing.liveChatOfferReason || 'launching ceremony');
+  const [isSavingChatPrice, setIsSavingChatPrice] = useState<boolean>(false);
+
+  const [subFromPrice, setSubFromPrice] = useState<string>(String(adminPricing.subscriptionFromPrice || 999));
+  const [subToPrice, setSubToPrice] = useState<string>(String(adminPricing.subscriptionToPrice || adminPricing.subscriptionPrice || 29));
+  const [subOfferDays, setSubOfferDays] = useState<string>(String(adminPricing.subscriptionOfferDays ?? 3));
+  const [subOfferReason, setSubOfferReason] = useState<string>(adminPricing.subscriptionOfferReason || 'launching ceremony');
+  const [isSavingSubPrice, setIsSavingSubPrice] = useState<boolean>(false);
+
+  useEffect(() => {
+    setChatFromPrice(String(adminPricing.liveChatFromPrice || 159));
+    setChatToPrice(String(adminPricing.liveChatToPrice || adminPricing.liveChatPrice || 9));
+    setChatOfferDays(String(adminPricing.liveChatOfferDays ?? 3));
+    if (adminPricing.liveChatOfferReason) setChatOfferReason(adminPricing.liveChatOfferReason);
+
+    setSubFromPrice(String(adminPricing.subscriptionFromPrice || 999));
+    setSubToPrice(String(adminPricing.subscriptionToPrice || adminPricing.subscriptionPrice || 29));
+    setSubOfferDays(String(adminPricing.subscriptionOfferDays ?? 3));
+    if (adminPricing.subscriptionOfferReason) setSubOfferReason(adminPricing.subscriptionOfferReason);
+  }, [adminPricing.updatedAtMillis]);
 
 
 
@@ -252,7 +277,9 @@ export const MentorsTab: React.FC = () => {
 
 
 
-  const pendingBookings = bookings.filter(b => b.status === 'Under Verification' || b.status === 'Waiting for Senior Confirmation').length;
+  const pendingBookings = bookings.filter(b => b.status !== 'Confirmed' && b.status !== 'Declined' && b.status !== 'Expired' && b.status !== 'Completed').length;
+
+  const expiredBookings = bookings.filter(b => b.status === 'Expired' || b.status === 'Completed').length;
 
 
 
@@ -276,7 +303,9 @@ export const MentorsTab: React.FC = () => {
 
 
 
-    if (bookingFilter === 'pending') return b.status === 'Under Verification' || b.status === 'Waiting for Senior Confirmation';
+    if (bookingFilter === 'pending') return b.status !== 'Confirmed' && b.status !== 'Declined' && b.status !== 'Expired' && b.status !== 'Completed';
+
+    if (bookingFilter === 'expired') return b.status === 'Expired' || b.status === 'Completed';
 
 
 
@@ -1028,6 +1057,273 @@ export const MentorsTab: React.FC = () => {
 
 
 
+      {/* ============================================================ */}
+      {/* 1B. 💰 Admin Pricing & Offer Management Card                */}
+      {/* ============================================================ */}
+      <div className="bg-white rounded-3xl border border-amber-300 shadow-sm p-5 sm:p-6 space-y-5">
+        <div>
+          <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
+            <span>💰</span>
+            <span>Admin Pricing &amp; Offer Management</span>
+          </h2>
+          <p className="text-xs font-semibold text-slate-500 mt-1">
+            Update From/To prices, limited-time offer days, and offer reason (e.g. Diwali Offer). Every banner, badge, lock dialog, payment QR, UPI link, and student account syncs automatically.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Sub-card 1: 1-to-1 Live Mentorship Chat */}
+          <div className="rounded-2xl border border-sky-200 bg-sky-50/40 p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-sky-900 flex items-center gap-1.5">
+                <span>💬</span>
+                <span>1-to-1 Live Mentorship Chat</span>
+              </h3>
+              <span className="px-2.5 py-1 rounded-lg bg-sky-100 border border-sky-300 text-sky-900 text-xs font-black">
+                Live: ₹{adminPricing.liveChatPrice}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">From Price (₹)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={chatFromPrice}
+                  onChange={e => setChatFromPrice(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">To Price (₹)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={chatToPrice}
+                  onChange={e => setChatToPrice(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Offer Days</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={chatOfferDays}
+                  onChange={e => setChatOfferDays(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'No Expiry', days: '0' },
+                { label: '2 Days', days: '2' },
+                { label: '5 Days', days: '5' },
+                { label: '7 Days', days: '7' },
+                { label: '15 Days', days: '15' }
+              ].map(d => (
+                <button
+                  key={d.days}
+                  type="button"
+                  onClick={() => setChatOfferDays(d.days)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                    (chatOfferDays || '0') === d.days
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-sky-400'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Offer Reason (e.g. Diwali Offer)</label>
+              <input
+                type="text"
+                value={chatOfferReason}
+                onChange={e => setChatOfferReason(e.target.value)}
+                placeholder="e.g. Diwali Offer"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {['Diwali Offer', 'KCET Special', 'Early Bird', 'Festival Offer', 'Flash Sale'].map(reason => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setChatOfferReason(reason)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                    chatOfferReason === reason
+                      ? 'bg-sky-100 text-sky-900 border-sky-400'
+                      : 'bg-white text-slate-600 border-slate-300 hover:border-sky-300'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+
+            <p className="text-xs font-extrabold text-sky-800">
+              Preview: ₹{chatFromPrice || 0} → ₹{chatToPrice || 0}
+              {chatOfferReason.trim() ? ` • ${chatOfferReason.trim()}` : ''}
+              {Number(chatOfferDays || 0) > 0
+                ? ` • Valid ${chatOfferDays} day(s) then auto-reverts to ₹${chatFromPrice || 0}`
+                : ' • Permanent price (No expiry)'}
+            </p>
+
+            <button
+              type="button"
+              disabled={isSavingChatPrice}
+              onClick={async () => {
+                const f = parseInt(chatFromPrice || '0', 10);
+                const t = parseInt(chatToPrice || '0', 10);
+                const d = parseInt(chatOfferDays || '0', 10);
+                if (!t || t <= 0) {
+                  notifyError('Please enter a valid To Price (> 0).');
+                  return;
+                }
+                setIsSavingChatPrice(true);
+                await updateAdminPricingOffer('liveChat', f || t, t, d || 0, chatOfferReason);
+                setIsSavingChatPrice(false);
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"
+            >
+              {isSavingChatPrice ? 'Updating...' : 'Update 1-to-1 Chat Pricing Everywhere'}
+            </button>
+          </div>
+
+          {/* Sub-card 2: Premium Subscription Pass */}
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-emerald-900 flex items-center gap-1.5">
+                <span>👑</span>
+                <span>Premium Subscription Pass</span>
+              </h3>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black">
+                Live: ₹{adminPricing.subscriptionPrice}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">From Price (₹)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={subFromPrice}
+                  onChange={e => setSubFromPrice(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">To Price (₹)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={subToPrice}
+                  onChange={e => setSubToPrice(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Offer Days</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={subOfferDays}
+                  onChange={e => setSubOfferDays(e.target.value.replace(/\D/g, ''))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: 'No Expiry', days: '0' },
+                { label: '2 Days', days: '2' },
+                { label: '5 Days', days: '5' },
+                { label: '7 Days', days: '7' },
+                { label: '15 Days', days: '15' }
+              ].map(d => (
+                <button
+                  key={d.days}
+                  type="button"
+                  onClick={() => setSubOfferDays(d.days)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                    (subOfferDays || '0') === d.days
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white text-slate-700 border-slate-300 hover:border-emerald-400'
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Offer Reason (e.g. Diwali Offer)</label>
+              <input
+                type="text"
+                value={subOfferReason}
+                onChange={e => setSubOfferReason(e.target.value)}
+                placeholder="e.g. Diwali Offer"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {['Diwali Offer', 'KCET Special', 'Early Bird', 'Festival Offer', 'Flash Sale'].map(reason => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setSubOfferReason(reason)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                    subOfferReason === reason
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                      : 'bg-white text-slate-600 border-slate-300 hover:border-emerald-300'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+
+            <p className="text-xs font-extrabold text-emerald-800">
+              Preview: ₹{subFromPrice || 0} → ₹{subToPrice || 0}
+              {subOfferReason.trim() ? ` • ${subOfferReason.trim()}` : ''}
+              {Number(subOfferDays || 0) > 0
+                ? ` • Valid ${subOfferDays} day(s) then auto-reverts to ₹${subFromPrice || 0}`
+                : ' • Permanent price (No expiry)'}
+            </p>
+
+            <button
+              type="button"
+              disabled={isSavingSubPrice}
+              onClick={async () => {
+                const f = parseInt(subFromPrice || '0', 10);
+                const t = parseInt(subToPrice || '0', 10);
+                const d = parseInt(subOfferDays || '0', 10);
+                if (!t || t <= 0) {
+                  notifyError('Please enter a valid To Price (> 0).');
+                  return;
+                }
+                setIsSavingSubPrice(true);
+                await updateAdminPricingOffer('subscription', f || t, t, d || 0, subOfferReason);
+                setIsSavingSubPrice(false);
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs shadow-sm transition-colors cursor-pointer"
+            >
+              {isSavingSubPrice ? 'Updating...' : 'Update Premium Pass Pricing Everywhere'}
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* 2. Main Tab Buttons: Student Bookings vs Registered Mentors */}
 
 
@@ -1300,6 +1596,16 @@ export const MentorsTab: React.FC = () => {
 
 
 
+            </button>
+            <button
+              onClick={() => setBookingFilter('expired')}
+              className={`px-4 py-2 rounded-xl text-sm font-bold transition-all whitespace-nowrap ${
+                bookingFilter === 'expired'
+                  ? 'bg-[#EEF2FF] text-[#4F46E5] border border-indigo-200 font-black'
+                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              Ended/Expired ({expiredBookings})
             </button>
 
 
