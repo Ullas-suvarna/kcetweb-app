@@ -352,7 +352,8 @@ export type NotificationType =
 export type ActionRoute = 
 
 
-  | 'NAV_PRACTICE' 
+  | 'NAV_PRACTICE'
+  | 'NAV_AI_RECOMMENDATION' 
 
 
   | 'NAV_RESOURCES' 
@@ -702,6 +703,8 @@ export interface College {
 
 
   brochureUrl?: string;
+  cutoffRank?: number;
+  categoryCutoffs?: Record<string, number>;
 
 
 }
@@ -1205,6 +1208,60 @@ export interface CutoffRoundDocument {
   chunkCount: number;
   updatedAt: number;
   uploadedBy: string;
+}
+
+// 🏛️ College Recommendation Admin Center (Firestore admin_config/college_recommendation_control)
+export interface RankRangeOption {
+  id: string;
+  label: string;
+  representativeRank: number;
+}
+
+export interface AdminCustomControlButton {
+  id: string;
+  label: string;
+  emoji: string;
+  actionType: 'OPEN_URL' | 'SHOW_NOTICE' | 'NAV_SENIOR_CHAT' | 'NAV_STUDENT_CONNECT' | string;
+  actionTarget: string;
+  colorHex: string;
+  isEnabled: boolean;
+}
+
+export interface CollegeRecommendationControlConfig {
+  isFeatureEnabled: boolean;
+  disabledMessage: string;
+  requirePremium: boolean;
+  headerTitle: string;
+  headerSubtitle: string;
+  badgeText: string;
+  adminBannerText: string;
+  showRankRangeDropdown: boolean;
+  showCategoryDropdown: boolean;
+  showBranchFilterDropdown: boolean;
+  showFiltersButton: boolean;
+  showFindButton: boolean;
+  showDistrictFilter: boolean;
+  showCollegeTypeFilter: boolean;
+  showHostelFilter: boolean;
+  showNirfFilter: boolean;
+  showHistoryButton: boolean;
+  showCompareButton: boolean;
+  showShareButton: boolean;
+  showFavoriteButton: boolean;
+  showViewDetailsButton: boolean;
+  showMapsButton: boolean;
+  showWebsiteButton: boolean;
+  showAdmissionChanceBadge: boolean;
+  showAiExplanationBox: boolean;
+  showPlacementStats: boolean;
+  showFeeBreakdown: boolean;
+  rankRanges: RankRangeOption[];
+  categories: string[];
+  districts: string[];
+  collegeTypes: string[];
+  branches: string[];
+  customButtons: AdminCustomControlButton[];
+  updatedAtMillis: number;
 }
 
 

@@ -1,1040 +1,1445 @@
-import React, { useState } from 'react';
-import { 
-  Building2, 
-  Plus, 
-  Search, 
-  MapPin, 
-  Edit3, 
-  Trash2, 
-  ExternalLink, 
-  Upload, 
-  DollarSign, 
-  Award, 
-  CheckCircle2, 
-  Bell, 
-  ChevronDown, 
-  BarChart2, 
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Building2,
+  Plus,
+  Search,
+  Edit3,
+  Trash2,
+  Upload,
+  Bell,
   X,
-  FileText,
+  Save,
+  Sliders,
+  ListChecks,
+  Link2,
   Image as ImageIcon,
-  Sparkles,
-  RefreshCw
+  CheckCircle2,
 } from 'lucide-react';
 import { useAdminData } from '../../context/AdminDataContext';
-import { 
-  College, 
-  BranchCutoff, 
-  KARNATAKA_DISTRICTS, 
-  CUTOFF_CATEGORIES, 
-  RANK_RANGES, 
-  CATEGORY_MULTIPLIERS, 
-  DEMANDED_BRANCHES, 
-  CollegeType, 
-  NaacGrade 
+import {
+  College,
+  BranchCutoff,
+  CollegeType,
+  NaacGrade,
+  CollegeRecommendationControlConfig,
+  AdminCustomControlButton,
+  CUTOFF_CATEGORIES,
+  DEMANDED_BRANCHES,
 } from '../../types';
+
+// Image resize + Base64 compression matching Android ImageUtils.uriToBase64(maxDimension=1000, quality=80)
+function compressImageToBase64(file: File, maxDim = 1000, quality = 0.8): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const PORTAL_TOGGLE_ITEMS: {
+  key: keyof CollegeRecommendationControlConfig;
+  title: string;
+  desc: string;
+}[] = [
+  { key: 'showRankRangeDropdown', title: 'Rank Range Dropdown', desc: 'Show KCET rank selector' },
+  { key: 'showCategoryDropdown', title: 'Category Dropdown', desc: 'Show category selector' },
+  { key: 'showBranchFilterDropdown', title: 'Preferred Branch Dropdown', desc: 'Show branch filter selector' },
+  { key: 'showFiltersButton', title: 'Filters Button', desc: 'Show advanced Filters dialog trigger' },
+  { key: 'showFindButton', title: 'Find Colleges Button', desc: 'Show primary Find Recommended button' },
+  { key: 'showDistrictFilter', title: 'District Filter Chips', desc: 'Show District options in Filter modal' },
+  { key: 'showCollegeTypeFilter', title: 'College Type Filter Chips', desc: 'Show College Type options in Filter modal' },
+  { key: 'showHostelFilter', title: 'Hostel Required Switch', desc: 'Show Hostel switch in Filter modal' },
+  { key: 'showNirfFilter', title: 'NIRF Top 100 Switch', desc: 'Show NIRF toggle in Filter modal' },
+  { key: 'showHistoryButton', title: 'History Button', desc: 'Top bar recommendation history button' },
+  { key: 'showCompareButton', title: 'Compare Button', desc: 'Compare button on cards & top bar' },
+  { key: 'showShareButton', title: 'Share Results Button', desc: 'Share recommendations button' },
+  { key: 'showFavoriteButton', title: 'Favorite Heart Button', desc: 'Save college favorite button' },
+  { key: 'showViewDetailsButton', title: 'View Details Button', desc: 'Open college details modal button' },
+  { key: 'showMapsButton', title: 'Google Maps Button', desc: 'Maps button inside College Details modal' },
+  { key: 'showWebsiteButton', title: 'Official Website Button', desc: 'Website button inside College Details modal' },
+  { key: 'showAdmissionChanceBadge', title: 'Admission Chance Badge', desc: 'Top probability badge on college cards' },
+  { key: 'showAiExplanationBox', title: 'Match Explanation Box', desc: 'Cutoff comparison note inside cards' },
+  { key: 'showPlacementStats', title: 'Placement Stats Row', desc: 'Avg/Highest package & placement %' },
+  { key: 'showFeeBreakdown', title: 'Fee Breakdown Row', desc: 'Tuition + Hostel fee display row' },
+];
+
 export const CollegesTab: React.FC = () => {
-  const { 
-    colleges, 
-    cutoffs, 
-    saveCollege, 
-    deleteCollege, 
-    saveCutoff, 
-    deleteCutoff, 
+  const {
+    colleges,
+    cutoffs,
+    saveCollege,
+    deleteCollege,
+    saveCutoff,
+    deleteCutoff,
     sendBroadcast,
+    collegeRecControl,
+    saveCollegeRecControl,
     notifySuccess,
     notifyError,
-    notifyWarning,
-    notifyInfo,
-    requestConfirm
+    requestConfirm,
   } = useAdminData();
-  // Form State
+
+  const [subTab, setSubTab] = useState<'colleges' | 'buttons' | 'options'>('colleges');
+
+  // ============================================================
+  // SUB-TAB 1: Colleges Form & Directory
+  // ============================================================
   const [editingId, setEditingId] = useState<string | null>(null);
-  // Cutoff Matching Matrix Top Box
-  const [rankRange, setRankRange] = useState<string>('1 – 1,000');
-  const [category, setCategory] = useState<string>('GM');
-  const [closingRank, setClosingRank] = useState<number>(1200);
-  // College Form Fields
-  const [collegeName, setCollegeName] = useState<string>('RV College of Engineering');
-  const [cetCode, setCetCode] = useState<string>('E001');
-  const [district, setDistrict] = useState<string>('Bengaluru Urban');
-  const [collegeType, setCollegeType] = useState<CollegeType>('Autonomous');
-  const [tuitionFee, setTuitionFee] = useState<number>(118000);
-  const [hasHostel, setHasHostel] = useState<boolean>(true);
-  const [hostelFee, setHostelFee] = useState<number>(85000);
-  const [naacGrade, setNaacGrade] = useState<NaacGrade>('A++');
-  const [nirfRank, setNirfRank] = useState<number>(45);
-  const [avgPackage, setAvgPackage] = useState<number>(14.5);
-  const [highestPackage, setHighestPackage] = useState<number>(58.0);
-  const [bannerUrl, setBannerUrl] = useState<string>('https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=800&q=80');
-  const [websiteUrl, setWebsiteUrl] = useState<string>('https://rvce.edu.in');
-  const [mapLocation, setMapLocation] = useState<string>('RV College of Engineering Bengaluru');
-  const [notifyStudents, setNotifyStudents] = useState<boolean>(true);
-  const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-  // Filter & Search for list
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterDistrict, setFilterDistrict] = useState('ALL');
-  // Cutoff Matrix Modal for a specific college (Exact Screenshot Layout & Real-Time Sync)
+  const [collegeName, setCollegeName] = useState('');
+  const [collegeCode, setCollegeCode] = useState('');
+  const [district, setDistrict] = useState('');
+  const [collegeType, setCollegeType] = useState<string>('');
+  const [tuitionFee, setTuitionFee] = useState<string>('');
+  const [naacGrade, setNaacGrade] = useState<string>('');
+  const [nirfRank, setNirfRank] = useState<string>('');
+  const [avgPkg, setAvgPkg] = useState<string>('');
+  const [highPkg, setHighPkg] = useState<string>('');
+  const [placedPct, setPlacedPct] = useState<string>('');
+  const [primaryCutoffRank, setPrimaryCutoffRank] = useState<string>('');
+  const [primaryCategory, setPrimaryCategory] = useState<string>('GM');
+  const [hasHostel, setHasHostel] = useState<boolean>(false);
+  const [hostelFee, setHostelFee] = useState<string>('0');
+  const [rating, setRating] = useState<string>('');
+  const [topRecruiters, setTopRecruiters] = useState<string>('');
+  const [websiteUrl, setWebsiteUrl] = useState<string>('');
+  const [mapQuery, setMapQuery] = useState<string>('');
+  const [imageResUrl, setImageResUrl] = useState<string>('');
+  const [notifyOnSave, setNotifyOnSave] = useState<boolean>(true);
+  const [isSavingCollege, setIsSavingCollege] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const bannerInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Edit Cutoffs Modal
   const [cutoffModalCollege, setCutoffModalCollege] = useState<College | null>(null);
   const [modalBranchCode, setModalBranchCode] = useState('CSE');
   const [modalBranchName, setModalBranchName] = useState('Computer Science & Engineering');
-  const [modalCategoryRanks, setModalCategoryRanks] = useState<Record<string, number | string>>({
-    GM: 120,
-    '2A': 210,
-    '2B': 2300,
-    '3A': 1400,
-    '3B': 1500,
-    SC: 12000,
-    ST: 18000
+  const [modalCategoryRanks, setModalCategoryRanks] = useState<Record<string, string>>({
+    GM: '',
+    '2A': '',
+    '2B': '',
+    '3A': '',
+    '3B': '',
+    SC: '',
+    ST: '',
   });
 
-  // When branch code changes in the input, auto-fill if an existing cutoff for this college and branch exists
-  const handleBranchCodeInputChange = (code: string) => {
-    const cleanCode = code.toUpperCase();
-    setModalBranchCode(cleanCode);
-    
-    // Auto populate branch name if known
-    const demanded = DEMANDED_BRANCHES.find(b => b.code === cleanCode);
-    if (demanded) {
-      setModalBranchName(demanded.name);
-    }
-
-    if (cutoffModalCollege) {
-      const existing = cutoffs.find(c => 
-        c.collegeId === cutoffModalCollege.id && 
-        c.branchCode.toUpperCase() === cleanCode
-      );
-      if (existing && existing.categoryCutoffs) {
-        setModalBranchName(existing.branchName || demanded?.name || cleanCode);
-        setModalCategoryRanks({
-          GM: existing.categoryCutoffs.GM ?? '',
-          '2A': existing.categoryCutoffs['2A'] ?? '',
-          '2B': existing.categoryCutoffs['2B'] ?? '',
-          '3A': existing.categoryCutoffs['3A'] ?? '',
-          '3B': existing.categoryCutoffs['3B'] ?? '',
-          SC: existing.categoryCutoffs.SC ?? '',
-          ST: existing.categoryCutoffs.ST ?? ''
-        });
-      }
-    }
+  const resetCollegeForm = () => {
+    setEditingId(null);
+    setCollegeName('');
+    setCollegeCode('');
+    setDistrict('');
+    setCollegeType('');
+    setTuitionFee('');
+    setNaacGrade('');
+    setNirfRank('');
+    setAvgPkg('');
+    setHighPkg('');
+    setPlacedPct('');
+    setPrimaryCutoffRank('');
+    setPrimaryCategory('GM');
+    setHasHostel(false);
+    setHostelFee('0');
+    setRating('');
+    setTopRecruiters('');
+    setWebsiteUrl('');
+    setMapQuery('');
+    setImageResUrl('');
   };
 
-  const handleOpenCutoffModal = (col: College) => {
+  const handleLoadCollegeForEdit = (c: College) => {
+    setEditingId(c.id);
+    setCollegeName(c.name || '');
+    setCollegeCode(c.code || '');
+    setDistrict(c.district || '');
+    setCollegeType(c.collegeType || '');
+    setTuitionFee(c.tuitionFeePerYear ? String(c.tuitionFeePerYear) : '');
+    setNaacGrade(c.naacGrade || '');
+    setNirfRank(c.nirfRank ? String(c.nirfRank) : '');
+    setAvgPkg(c.avgPackageLpa ? String(c.avgPackageLpa) : '');
+    setHighPkg(c.highestPackageLpa ? String(c.highestPackageLpa) : '');
+    setPlacedPct(c.placementPercentage ? String(c.placementPercentage) : '');
+    setPrimaryCutoffRank(c.cutoffRank ? String(c.cutoffRank) : '');
+    setPrimaryCategory('GM');
+    setHasHostel(Boolean(c.hasHostel));
+    setHostelFee(c.hostelFeePerYear ? String(c.hostelFeePerYear) : '0');
+    setRating(c.studentRating ? String(c.studentRating) : '');
+    setTopRecruiters((c.topRecruiters || []).join(', '));
+    setWebsiteUrl(c.websiteUrl || '');
+    setMapQuery(c.mapLocationQuery || '');
+    setImageResUrl(c.imageResUrl || '');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSaveCollege = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!collegeName.trim()) {
+      notifyError('College Name is required.');
+      return;
+    }
+    setIsSavingCollege(true);
+    const finalId = editingId || `col_${Date.now()}`;
+    const cutoffVal = parseInt(primaryCutoffRank || '0', 10) || 0;
+
+    const collegeObj: College = {
+      id: finalId,
+      name: collegeName.trim(),
+      code: collegeCode.trim().toUpperCase(),
+      district: district.trim(),
+      collegeType: (collegeType.trim() || 'Private') as CollegeType,
+      imageResUrl: imageResUrl.trim(),
+      logoResUrl: '',
+      naacGrade: (naacGrade.trim() || 'A') as NaacGrade,
+      nirfRank: parseInt(nirfRank || '0', 10) || 0,
+      tuitionFeePerYear: parseInt(tuitionFee || '0', 10) || 0,
+      hostelFeePerYear: hasHostel ? parseInt(hostelFee || '0', 10) || 0 : 0,
+      highestPackageLpa: parseFloat(highPkg || '0') || 0,
+      avgPackageLpa: parseFloat(avgPkg || '0') || 0,
+      placementPercentage: parseInt(placedPct || '0', 10) || 0,
+      topRecruiters: topRecruiters
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      studentRating: parseFloat(rating || '0') || 0,
+      hasHostel,
+      websiteUrl: websiteUrl.trim(),
+      mapLocationQuery: mapQuery.trim() || `${collegeName.trim()} ${district.trim()}`.trim(),
+      distanceKmFromBlr: 0,
+      brochureUrl: '',
+      cutoffRank: cutoffVal,
+    };
+
+    await saveCollege(collegeObj);
+
+    // Matching Android: if primary cutoffRank > 0, save branch_cutoffs/{collegeId}_ALL
+    if (cutoffVal > 0) {
+      await saveCutoff({
+        id: `${finalId}_ALL`,
+        collegeId: finalId,
+        branchCode: 'ALL',
+        branchName: 'All Branches',
+        categoryCutoffs: {
+          [primaryCategory.toUpperCase().trim() || 'GM']: cutoffVal,
+        },
+      });
+    }
+
+    if (notifyOnSave) {
+      await sendBroadcast({
+        title: `🏛️ College Recommendation Updated: ${collegeObj.name}`,
+        message: `Updated ${collegeObj.name} (${collegeObj.district || 'Karnataka'}) cutoffs & details in College Recommendation.`,
+        type: 'COUNSELLING',
+        targetUserId: 'ALL',
+        targetUserEmail: '',
+        actionType: 'NAV_AI_RECOMMENDATION',
+      });
+    }
+
+    setIsSavingCollege(false);
+    notifySuccess(
+      editingId ? `Updated "${collegeObj.name}" in Firebase.` : `Saved "${collegeObj.name}" to Firebase.`,
+      editingId ? 'College Updated' : 'College Saved'
+    );
+    resetCollegeForm();
+  };
+
+  const handleNotifyAllRecommendation = async () => {
+    await sendBroadcast({
+      title: '🏛️ College Recommendation Cutoffs Updated',
+      message: 'New KCET college cutoffs, rankings & recommendations are now live. Check your personalized college matches!',
+      type: 'COUNSELLING',
+      targetUserId: 'ALL',
+      targetUserEmail: '',
+      actionType: 'NAV_AI_RECOMMENDATION',
+    });
+    notifySuccess('Push alert sent to all students!', 'Notification Sent');
+  };
+
+  // Cutoff Modal Helpers
+  const openCutoffModal = (col: College) => {
     setCutoffModalCollege(col);
-    const existingList = cutoffs.filter(c => c && c.collegeId === col.id);
-    if (existingList.length > 0) {
-      const first = existingList[0];
-      setModalBranchCode(first.branchCode);
-      setModalBranchName(first.branchName || 'Computer Science & Engineering');
+    const existing = cutoffs.find((c) => c.collegeId === col.id);
+    if (existing) {
+      setModalBranchCode(existing.branchCode);
+      setModalBranchName(existing.branchName);
       setModalCategoryRanks({
-        GM: first.categoryCutoffs?.GM ?? 120,
-        '2A': first.categoryCutoffs?.['2A'] ?? 210,
-        '2B': first.categoryCutoffs?.['2B'] ?? 2300,
-        '3A': first.categoryCutoffs?.['3A'] ?? 1400,
-        '3B': first.categoryCutoffs?.['3B'] ?? 1500,
-        SC: first.categoryCutoffs?.SC ?? 12000,
-        ST: first.categoryCutoffs?.ST ?? 18000
+        GM: existing.categoryCutoffs?.GM ? String(existing.categoryCutoffs.GM) : '',
+        '2A': existing.categoryCutoffs?.['2A'] ? String(existing.categoryCutoffs['2A']) : '',
+        '2B': existing.categoryCutoffs?.['2B'] ? String(existing.categoryCutoffs['2B']) : '',
+        '3A': existing.categoryCutoffs?.['3A'] ? String(existing.categoryCutoffs['3A']) : '',
+        '3B': existing.categoryCutoffs?.['3B'] ? String(existing.categoryCutoffs['3B']) : '',
+        SC: existing.categoryCutoffs?.SC ? String(existing.categoryCutoffs.SC) : '',
+        ST: existing.categoryCutoffs?.ST ? String(existing.categoryCutoffs.ST) : '',
       });
     } else {
       setModalBranchCode('CSE');
       setModalBranchName('Computer Science & Engineering');
       setModalCategoryRanks({
-        GM: 120,
-        '2A': 210,
-        '2B': 2300,
-        '3A': 1400,
-        '3B': 1500,
-        SC: 12000,
-        ST: 18000
+        GM: col.cutoffRank ? String(col.cutoffRank) : '',
+        '2A': '',
+        '2B': '',
+        '3A': '',
+        '3B': '',
+        SC: '',
+        ST: '',
       });
     }
   };
 
-  const handleSelectExistingCutoffToEdit = (cut: BranchCutoff) => {
-    setModalBranchCode(cut.branchCode);
-    setModalBranchName(cut.branchName || cut.branchCode);
-    setModalCategoryRanks({
-      GM: cut.categoryCutoffs?.GM ?? '',
-      '2A': cut.categoryCutoffs?.['2A'] ?? '',
-      '2B': cut.categoryCutoffs?.['2B'] ?? '',
-      '3A': cut.categoryCutoffs?.['3A'] ?? '',
-      '3B': cut.categoryCutoffs?.['3B'] ?? '',
-      SC: cut.categoryCutoffs?.SC ?? '',
-      ST: cut.categoryCutoffs?.ST ?? ''
-    });
-  };
-
-  const handleSaveModalCutoff = async () => {
-    if (!cutoffModalCollege) return;
-    if (!modalBranchCode.trim()) {
-      notifyWarning('Please enter a valid branch code (e.g. CSE).');
-      return;
-    }
-
-    const branchCodeClean = modalBranchCode.trim().toUpperCase();
-    const docId = `${cutoffModalCollege.id}_${branchCodeClean}`;
-    const newCutoff: BranchCutoff = {
-      id: docId,
-      collegeId: cutoffModalCollege.id,
-      branchCode: branchCodeClean,
-      branchName: modalBranchName.trim() || branchCodeClean,
-      categoryCutoffs: {
-        GM: Number(modalCategoryRanks.GM) || 1200,
-        '2A': Number(modalCategoryRanks['2A']) || 2100,
-        '2B': Number(modalCategoryRanks['2B']) || 2300,
-        '3A': Number(modalCategoryRanks['3A']) || 1400,
-        '3B': Number(modalCategoryRanks['3B']) || 1500,
-        SC: Number(modalCategoryRanks.SC) || 12000,
-        ST: Number(modalCategoryRanks.ST) || 18000
-      }
-    };
-
-    try {
-      await saveCutoff(newCutoff);
-      alert(`💾 Cutoff saved for ${branchCodeClean} in ${cutoffModalCollege.name}!
-Path: /branch_cutoffs/${docId}`);
-    } catch (err: any) {
-      notifyError(`Error saving cutoff: ${err.message || err}`);
-    }
-  };
-
-  // Rank Range selection updates closing rank baseline
-  const handleRankRangeChange = (range: string) => {
-    setRankRange(range);
-    const map: Record<string, number> = {
-      '1 – 1,000': 680,
-      '1,000 – 2,500': 1500,
-      '2,500 – 5,000': 3500,
-      '5,000 – 10,000': 7500,
-      '10,000 – 15,000': 12500,
-      '15,000 – 25,000': 19000,
-      '25,000 – 50,000': 35000,
-      '50,000 – 75,000': 60000,
-      '75,000 – 100,000+': 85000
-    };
-    if (map[range]) {
-      setClosingRank(map[range]);
-    }
-  };
-  // Base64 Image Upload
-  const handleGalleryUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setBannerUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-  // Reset Form for New Entry
-  const handleResetForm = () => {
-    setEditingId(null);
-    setCollegeName('');
-    setCetCode('E');
-    setDistrict('Bengaluru Urban');
-    setCollegeType('Autonomous');
-    setTuitionFee(118000);
-    setHasHostel(true);
-    setHostelFee(85000);
-    setNaacGrade('A++');
-    setNirfRank(50);
-    setAvgPackage(12.5);
-    setHighestPackage(45.0);
-    setBannerUrl('https://images.unsplash.com/photo-1562774053-701939374585?auto=format&fit=crop&w=800&q=80');
-    setWebsiteUrl('https://');
-    setMapLocation('');
-    setClosingRank(1200);
-  };
-  // Populate Form for Editing
-  const handleEditDetails = (col: College) => {
-    setEditingId(col.id);
-    setCollegeName(col.name);
-    setCetCode(col.code);
-    setDistrict(col.district);
-    setCollegeType(col.collegeType);
-    setTuitionFee(col.tuitionFeePerYear || 118000);
-    setHasHostel(col.hasHostel);
-    setHostelFee(col.hostelFeePerYear || 85000);
-    setNaacGrade(col.naacGrade);
-    setNirfRank(col.nirfRank);
-    setAvgPackage(col.avgPackageLpa);
-    setHighestPackage(col.highestPackageLpa);
-    setBannerUrl(col.imageResUrl || '');
-    setWebsiteUrl(col.websiteUrl || '');
-    setMapLocation(col.mapLocationQuery || `${col.name} ${col.district}`);
-    // Fetch existing CSE cutoff if available
-    const cut = cutoffs.find(c => c.collegeId === col.id && c.branchCode === 'CSE');
-    if (cut && cut.categoryCutoffs?.GM) {
-      setClosingRank(cut.categoryCutoffs.GM);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-  // Save to Firebase Pipeline
-  const handleSaveCollege = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!collegeName.trim() || !cetCode.trim()) {
-      setStatusMessage({ text: 'College name and CET code are required.', type: 'error' });
-      return;
-    }
-    setIsSaving(true);
-    setStatusMessage(null);
-    try {
-      const colId = editingId || `col_${cetCode.toLowerCase().trim()}_${Date.now()}`;
-      const formattedWebsite = websiteUrl.trim().startsWith('http') 
-        ? websiteUrl.trim() 
-        : (websiteUrl.trim() ? `https://${websiteUrl.trim()}` : '');
-      const collegePayload: College = {
-        id: colId,
-        name: collegeName.trim(),
-        code: cetCode.trim().toUpperCase(),
-        district,
-        collegeType,
-        imageResUrl: bannerUrl,
-        logoResUrl: '',
-        naacGrade,
-        nirfRank: Number(nirfRank) || 0,
-        tuitionFeePerYear: Number(tuitionFee) || 118000,
-        hostelFeePerYear: hasHostel ? (Number(hostelFee) || 85000) : 0,
-        hasHostel,
-        highestPackageLpa: Number(highestPackage) || 45.0,
-        avgPackageLpa: Number(avgPackage) || 12.0,
-        placementPercentage: 92,
-        topRecruiters: ['Microsoft', 'Amazon', 'Bosch', 'Infosys'],
-        studentRating: 4.8,
-        websiteUrl: formattedWebsite,
-        mapLocationQuery: mapLocation.trim() || `${collegeName} ${district}`,
-        distanceKmFromBlr: 12,
-        brochureUrl: ''
-      };
-      // 1. Write / Update /colleges/{colId} in Firestore
-      await saveCollege(collegePayload);
-      // 2. Compute default category cutoffs for CSE
-      const baseGM = Number(closingRank) || 1200;
-      const categoryMap: Record<string, number> = { GM: baseGM };
-      CUTOFF_CATEGORIES.forEach(cat => {
-        if (cat !== 'GM') {
-          const mult = CATEGORY_MULTIPLIERS[cat] || 1.0;
-          categoryMap[cat] = Math.round(baseGM * mult);
-        }
-      });
-      const cutoffPayload: BranchCutoff = {
-        id: `cut-${colId}-cse`,
-        collegeId: colId,
-        branchCode: 'CSE',
-        branchName: 'Computer Science & Engineering',
-        categoryCutoffs: categoryMap
-      };
-      await saveCutoff(cutoffPayload);
-      // 3. Trigger Broadcast Notification if checked
-      if (notifyStudents) {
-        await sendBroadcast({
-          title: '🏛️ New College & Cutoffs Updated',
-          message: `${collegeName} (${cetCode}) cutoffs & August 2026 fee updated. Check your admission probability now!`,
-          type: 'COUNSELLING',
-          actionType: 'NAV_COUNSELLING'
+  const handleBranchCodeChange = (code: string) => {
+    const clean = code.toUpperCase();
+    setModalBranchCode(clean);
+    const known = DEMANDED_BRANCHES.find((b) => b.code === clean);
+    if (known) setModalBranchName(known.name);
+    if (cutoffModalCollege) {
+      const existing = cutoffs.find(
+        (c) => c.collegeId === cutoffModalCollege.id && c.branchCode.toUpperCase() === clean
+      );
+      if (existing) {
+        setModalBranchName(existing.branchName || known?.name || clean);
+        setModalCategoryRanks({
+          GM: existing.categoryCutoffs?.GM ? String(existing.categoryCutoffs.GM) : '',
+          '2A': existing.categoryCutoffs?.['2A'] ? String(existing.categoryCutoffs['2A']) : '',
+          '2B': existing.categoryCutoffs?.['2B'] ? String(existing.categoryCutoffs['2B']) : '',
+          '3A': existing.categoryCutoffs?.['3A'] ? String(existing.categoryCutoffs['3A']) : '',
+          '3B': existing.categoryCutoffs?.['3B'] ? String(existing.categoryCutoffs['3B']) : '',
+          SC: existing.categoryCutoffs?.SC ? String(existing.categoryCutoffs.SC) : '',
+          ST: existing.categoryCutoffs?.ST ? String(existing.categoryCutoffs.ST) : '',
         });
       }
-      setStatusMessage({ 
-        text: `College ${collegeName} (${cetCode}) saved successfully to Live Firestore!`, 
-        type: 'success' 
-      });
-      handleResetForm();
-    } catch (err: any) {
-      setStatusMessage({ 
-        text: 'Error saving college: ' + (err?.message || err), 
-        type: 'error' 
-      });
-    } finally {
-      setIsSaving(false);
     }
   };
-// Filtered Colleges List
-  const filteredColleges = colleges.filter(c => {
-    if (filterDistrict !== 'ALL' && c.district !== filterDistrict) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchName = c.name.toLowerCase().includes(q);
-      const matchCode = c.code.toLowerCase().includes(q);
-      if (!matchName && !matchCode) return false;
-    }
-    return true;
+
+  const handleSaveBranchCutoff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cutoffModalCollege) return;
+    const cleanBranch = modalBranchCode.toUpperCase().trim() || 'ALL';
+    const catMap: Record<string, number> = {};
+    CUTOFF_CATEGORIES.forEach((cat) => {
+      const val = parseInt(modalCategoryRanks[cat] || '0', 10);
+      if (val > 0) catMap[cat] = val;
+    });
+
+    await saveCutoff({
+      id: `${cutoffModalCollege.id}_${cleanBranch}`,
+      collegeId: cutoffModalCollege.id,
+      branchCode: cleanBranch,
+      branchName: modalBranchName.trim() || cleanBranch,
+      categoryCutoffs: catMap,
+    });
+    notifySuccess(`Saved ${cleanBranch} cutoffs for ${cutoffModalCollege.name}.`, 'Cutoffs Updated');
+  };
+
+  // ============================================================
+  // SUB-TAB 2: Buttons & UI Header/Access Controls State
+  // ============================================================
+  const [headerForm, setHeaderForm] = useState({
+    disabledMessage: collegeRecControl.disabledMessage,
+    headerTitle: collegeRecControl.headerTitle,
+    headerSubtitle: collegeRecControl.headerSubtitle,
+    badgeText: collegeRecControl.badgeText,
+    adminBannerText: collegeRecControl.adminBannerText,
   });
+  const [isSavingHeader, setIsSavingHeader] = useState(false);
+
+  useEffect(() => {
+    setHeaderForm({
+      disabledMessage: collegeRecControl.disabledMessage || '',
+      headerTitle: collegeRecControl.headerTitle || 'College Recommendation',
+      headerSubtitle: collegeRecControl.headerSubtitle || 'Admin Managed Rank & Cutoff Analyzer',
+      badgeText: collegeRecControl.badgeText || 'LIVE',
+      adminBannerText: collegeRecControl.adminBannerText || '',
+    });
+  }, [collegeRecControl]);
+
+  const handleToggleControlKey = async (key: keyof CollegeRecommendationControlConfig, val: boolean) => {
+    await saveCollegeRecControl({ ...collegeRecControl, [key]: val });
+  };
+
+  const handleSetAllSwitches = async (val: boolean) => {
+    const next: CollegeRecommendationControlConfig = { ...collegeRecControl };
+    PORTAL_TOGGLE_ITEMS.forEach((item) => {
+      (next as any)[item.key] = val;
+    });
+    await saveCollegeRecControl(next);
+    notifySuccess(val ? 'All Student Portal switches turned ON.' : 'All Student Portal switches turned OFF.');
+  };
+
+  const handleSaveHeaderSettings = async () => {
+    setIsSavingHeader(true);
+    const ok = await saveCollegeRecControl({
+      ...collegeRecControl,
+      disabledMessage: headerForm.disabledMessage.trim() || 'College Recommendation is currently paused by Admin.',
+      headerTitle: headerForm.headerTitle.trim() || 'College Recommendation',
+      headerSubtitle: headerForm.headerSubtitle.trim() || 'Admin Managed Rank & Cutoff Analyzer',
+      badgeText: headerForm.badgeText.trim() || 'LIVE',
+      adminBannerText: headerForm.adminBannerText.trim(),
+    });
+    setIsSavingHeader(false);
+    if (ok) notifySuccess('Header & Access settings saved to Firebase!', 'Settings Saved');
+  };
+
+  // ============================================================
+  // SUB-TAB 3: Options & Custom Buttons State
+  // ============================================================
+  const [newRankLabel, setNewRankLabel] = useState('');
+  const [newRankNum, setNewRankNum] = useState('');
+  const [newCategory, setNewCategory] = useState('');
+  const [newBranch, setNewBranch] = useState('');
+  const [newDistrict, setNewDistrict] = useState('');
+  const [newCollegeType, setNewCollegeType] = useState('');
+
+  const [customEmoji, setCustomEmoji] = useState('🔗');
+  const [customLabel, setCustomLabel] = useState('');
+  const [customActionType, setCustomActionType] = useState<string>('OPEN_URL');
+  const [customTarget, setCustomTarget] = useState('');
+
+  const filteredColleges = colleges.filter((c) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (c.name || '').toLowerCase().includes(q) ||
+      (c.code || '').toLowerCase().includes(q) ||
+      (c.district || '').toLowerCase().includes(q)
+    );
+  });
+
   return (
-    <div className="w-full space-y-6 animate-fadeIn pb-16">
-      {/* Outer Card matching exact Android/Material design */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-7 space-y-5">
-        {/* Title Header */}
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xl">🏛️</span>
-            <h2 className="text-lg font-black text-slate-900 tracking-tight">
-              {editingId ? 'Edit College & Cutoffs' : 'Add New College & Cutoffs'}
-            </h2>
-          </div>
-          <p className="text-sm font-bold text-[#0D9488]">
-            Directly connected to Student College Recommendation & Predictor
-          </p>
-        </div>
-        {/* Status Alert */}
-        {statusMessage && (
-          <div className={`p-3 rounded-xl text-sm font-bold flex items-center gap-2 ${
-            statusMessage.type === 'success' 
-              ? 'bg-emerald-50 text-emerald-800 border border-emerald-300' 
-              : 'bg-rose-50 text-rose-800 border border-rose-300'
-          }`}>
-            {statusMessage.type === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : '⚠️'}
-            <span>{statusMessage.text}</span>
-          </div>
-        )}
-        <form onSubmit={handleSaveCollege} className="space-y-4">
-          {/* 1. Cutoff Rank Range & Category Matching (Light Teal Container) */}
-          <div className="bg-[#F0FDFA] rounded-2xl border border-[#99F6E4] p-4 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-extrabold text-[#0F766E]">
-              <span>🎯</span>
-              <span>Cutoff Rank Range & Category Matching</span>
+    <div className="space-y-5 pb-10 max-w-5xl mx-auto">
+      {/* Header Card */}
+      <div className="bg-teal-50/60 border border-teal-200 rounded-2xl p-5 space-y-1">
+        <h2 className="text-lg font-extrabold text-teal-950 flex items-center gap-2">
+          <Building2 className="w-5 h-5 text-teal-700" />
+          <span>College Recommendation Admin Center</span>
+        </h2>
+        <p className="text-xs font-semibold text-teal-800/80">
+          Completely isolated from Branch Explorer. Manage colleges, cutoffs, all Student Portal buttons, filters, dropdown options, and custom actions live.
+        </p>
+      </div>
+
+      {/* 3 Sub-Tabs */}
+      <div className="grid grid-cols-3 bg-white rounded-2xl border border-slate-200 p-1 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setSubTab('colleges')}
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+            subTab === 'colleges'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-teal-800 hover:bg-slate-50'
+          }`}
+        >
+          Colleges ({colleges.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('buttons')}
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+            subTab === 'buttons'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-teal-800 hover:bg-slate-50'
+          }`}
+        >
+          Buttons &amp; UI
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('options')}
+          className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition-all cursor-pointer ${
+            subTab === 'options'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-teal-800 hover:bg-slate-50'
+          }`}
+        >
+          Options &amp; Custom
+        </button>
+      </div>
+
+      {/* ============================================================ */}
+      {/* SUB-TAB 1: COLLEGES & CUTOFFS                                */}
+      {/* ============================================================ */}
+      {subTab === 'colleges' && (
+        <div className="space-y-5">
+          {/* Add / Edit Recommendation College Form */}
+          <form
+            onSubmit={handleSaveCollege}
+            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <Plus className="w-4 h-4 text-teal-600" />
+                <span>{editingId ? 'Edit Recommendation College' : 'Add Recommendation College'}</span>
+              </h3>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={resetCollegeForm}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              {/* Rank Range Dropdown */}
-              <div className="relative">
-                <label className="absolute -top-2.5 left-3 bg-[#F0FDFA] px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                  Rank Range
-                </label>
-                <div className="relative">
-                  <select
-                    value={rankRange}
-                    onChange={(e) => handleRankRangeChange(e.target.value)}
-                    className="w-full h-14 pl-4 pr-10 bg-white border border-slate-400 rounded-xl text-sm font-bold text-slate-900 appearance-none focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                  >
-                    {RANK_RANGES.map(r => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-              {/* Category Dropdown */}
-              <div className="relative">
-                <label className="absolute -top-2.5 left-3 bg-[#F0FDFA] px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                  Category
-                </label>
-                <div className="relative">
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="w-full h-14 pl-4 pr-10 bg-white border border-slate-400 rounded-xl text-sm font-bold text-slate-900 appearance-none focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                  >
-                    {CUTOFF_CATEGORIES.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-            </div>
-            {/* Cutoff Closing Rank (#) */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-[#F0FDFA] px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                Cutoff Closing Rank (#)
-              </label>
-              <input
-                type="number"
-                value={closingRank}
-                onChange={(e) => setClosingRank(parseInt(e.target.value) || 1)}
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                required
-              />
-            </div>
-          </div>
-          {/* 2. College Name */}
-          <div className="relative">
-            <input
-              type="text"
-              value={collegeName}
-              onChange={(e) => setCollegeName(e.target.value)}
-              placeholder="College Name"
-              className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-medium text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              required
-            />
-          </div>
-          {/* 3. CET Code & District Preference */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* CET Code */}
-            <div className="relative">
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">College Name *</label>
               <input
                 type="text"
-                value={cetCode}
-                onChange={(e) => setCetCode(e.target.value.toUpperCase())}
-                placeholder="CET Code (e.g. E001)"
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                 required
+                value={collegeName}
+                onChange={(e) => setCollegeName(e.target.value)}
+                placeholder="College Name *"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
-            {/* District Preference */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                District Preference
-              </label>
-              <div className="relative">
-                <select
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">College Code</label>
+                <input
+                  type="text"
+                  value={collegeCode}
+                  onChange={(e) => setCollegeCode(e.target.value)}
+                  placeholder="e.g. E001"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">District / Location</label>
+                <input
+                  type="text"
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
-                  className="w-full h-14 pl-4 pr-10 bg-white border border-slate-400 rounded-xl text-sm font-bold text-slate-900 appearance-none focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  placeholder="e.g. Bengaluru Urban"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">College Type</label>
+                <input
+                  type="text"
+                  value={collegeType}
+                  onChange={(e) => setCollegeType(e.target.value)}
+                  placeholder="Autonomous / Private / Government"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Tuition Fee (₹/yr)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={tuitionFee}
+                  onChange={(e) => setTuitionFee(e.target.value.replace(/\D/g, ''))}
+                  placeholder="e.g. 115000"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">NAAC Grade</label>
+                <input
+                  type="text"
+                  value={naacGrade}
+                  onChange={(e) => setNaacGrade(e.target.value)}
+                  placeholder="e.g. A++"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">NIRF Rank</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={nirfRank}
+                  onChange={(e) => setNirfRank(e.target.value.replace(/\D/g, ''))}
+                  placeholder="e.g. 135"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Avg Pkg (LPA)</label>
+                <input
+                  type="text"
+                  value={avgPkg}
+                  onChange={(e) => setAvgPkg(e.target.value)}
+                  placeholder="12.5"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">High Pkg (LPA)</label>
+                <input
+                  type="text"
+                  value={highPkg}
+                  onChange={(e) => setHighPkg(e.target.value)}
+                  placeholder="48"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Placed %</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={placedPct}
+                  onChange={(e) => setPlacedPct(e.target.value.replace(/\D/g, ''))}
+                  placeholder="95"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Primary Cutoff Rank</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={primaryCutoffRank}
+                  onChange={(e) => setPrimaryCutoffRank(e.target.value.replace(/\D/g, ''))}
+                  placeholder="e.g. 3000"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Category</label>
+                <select
+                  value={primaryCategory}
+                  onChange={(e) => setPrimaryCategory(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-bold bg-white"
                 >
-                  {KARNATAKA_DISTRICTS.map(d => (
-                    <option key={d} value={d}>{d}</option>
+                  {CUTOFF_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
-          </div>
-          {/* 4. College Type & Tuition Fee */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* College Type */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                College Type
-              </label>
-              <div className="relative">
-                <select
-                  value={collegeType}
-                  onChange={(e) => setCollegeType(e.target.value as CollegeType)}
-                  className="w-full h-14 pl-4 pr-10 bg-white border border-slate-400 rounded-xl text-sm font-bold text-slate-900 appearance-none focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                >
-                  <option value="Autonomous">Autonomous</option>
-                  <option value="Government">Government</option>
-                  <option value="Private">Private</option>
-                  <option value="Deemed University">Deemed University</option>
-                  <option value="Private University">Private University</option>
-                  <option value="Other">Other</option>
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            </div>
-            {/* Tuition Fee */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                Tuition Fee (₹/yr)
-              </label>
-              <input
-                type="number"
-                value={tuitionFee}
-                onChange={(e) => setTuitionFee(parseInt(e.target.value) || 0)}
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-            </div>
-          </div>
-          {/* 5. In-Campus Hostel Container */}
-          <div className="bg-white rounded-2xl border border-slate-300 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-extrabold text-slate-900">In-Campus Hostel</h4>
-                <p className="text-[11px] text-slate-500">Available on campus</p>
-              </div>
-              {/* Toggle Switch */}
+
+            {/* In-Campus Hostel Toggle */}
+            <div className="flex items-center justify-between rounded-xl border border-slate-200 px-4 py-3">
+              <span className="text-sm font-bold text-slate-800">In-Campus Hostel</span>
               <button
                 type="button"
                 onClick={() => setHasHostel(!hasHostel)}
-                className={`w-14 h-8 rounded-full transition-colors p-1 flex items-center ${
-                  hasHostel ? 'bg-[#4F46E5] justify-end' : 'bg-slate-300 justify-start'
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                  hasHostel ? 'bg-indigo-600' : 'bg-slate-300'
                 }`}
               >
-                <span className="w-6 h-6 rounded-full bg-white shadow-md block" />
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    hasHostel ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
               </button>
             </div>
-            {hasHostel && (
-              <div className="relative pt-1">
-                <label className="absolute -top-1 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                  Hostel Fee (₹/yr)
-                </label>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Rating (1-5)</label>
                 <input
-                  type="number"
-                  value={hostelFee}
-                  onChange={(e) => setHostelFee(parseInt(e.target.value) || 0)}
-                  className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  type="text"
+                  value={rating}
+                  onChange={(e) => setRating(e.target.value)}
+                  placeholder="4.6"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
                 />
               </div>
-            )}
-          </div>
-          {/* 6. NAAC Grade & NIRF Rank */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* NAAC Grade */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                NAAC Grade
-              </label>
-              <div className="relative">
-                <select
-                  value={naacGrade}
-                  onChange={(e) => setNaacGrade(e.target.value as NaacGrade)}
-                  className="w-full h-14 pl-4 pr-10 bg-white border border-slate-400 rounded-xl text-sm font-bold text-slate-900 appearance-none focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-                >
-                  {['A++', 'A+', 'A', 'B++', 'B+', 'B', 'NA'].map(g => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Top Recruiters (comma-sep)</label>
+                <input
+                  type="text"
+                  value={topRecruiters}
+                  onChange={(e) => setTopRecruiters(e.target.value)}
+                  placeholder="Google, Microsoft, Infosys"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
               </div>
             </div>
-            {/* NIRF Rank */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                NIRF Rank (#)
-              </label>
-              <input
-                type="number"
-                value={nirfRank}
-                onChange={(e) => setNirfRank(parseInt(e.target.value) || 0)}
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-            </div>
-          </div>
-          {/* 7. Avg Package & Highest Package */}
-          <div className="grid grid-cols-2 gap-3">
-            {/* Avg Package */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                Avg Package (LPA)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={avgPackage}
-                onChange={(e) => setAvgPackage(parseFloat(e.target.value) || 0)}
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-            </div>
-            {/* Highest Pkg */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                Highest Pkg (LPA)
-              </label>
-              <input
-                type="number"
-                step="0.1"
-                value={highestPackage}
-                onChange={(e) => setHighestPackage(parseFloat(e.target.value) || 0)}
-                className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-            </div>
-          </div>
-          {/* 8. College Banner Image Container */}
-          <div className="bg-[#EEF2FF]/50 rounded-2xl border border-indigo-200/70 p-4 space-y-3">
-            <div className="flex items-center gap-2 text-sm font-bold text-indigo-900">
-              <ImageIcon className="w-4 h-4 text-indigo-600" />
-              <span>College Banner Image</span>
-            </div>
-            {/* URL Input */}
-            <div className="relative">
-              <label className="absolute -top-2.5 left-3 bg-[#F5F7FF] px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-                College Banner Image URL
-              </label>
-              <textarea
-                rows={2}
-                value={bannerUrl}
-                onChange={(e) => setBannerUrl(e.target.value)}
-                placeholder="https://images.unsplash.com/photo-..."
-                className="w-full p-3 bg-white border border-slate-400 rounded-xl text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-            </div>
-            {/* Upload Button */}
-            <label className="cursor-pointer w-full h-12 rounded-xl bg-white hover:bg-slate-50 text-indigo-900 border border-slate-300 text-sm font-bold shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98">
-              <span>📄 📸</span>
-              <span>Upload from Gallery / Files</span>
-              <input 
-                type="file" 
-                accept="image/*" 
-                onChange={handleGalleryUpload} 
-                className="hidden" 
-              />
-            </label>
-            {/* Preview with Delete Badge */}
-            {bannerUrl && (
-              <div className="relative h-44 w-full rounded-xl overflow-hidden border border-slate-300 shadow-sm">
-                <img src={bannerUrl} alt="College Banner" className="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setBannerUrl('')}
-                  className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/70 hover:bg-black text-white flex items-center justify-center font-bold text-sm shadow-md transition-colors"
-                  title="Remove Image"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-          </div>
-          {/* 9. College Website URL */}
-          <div className="relative">
-            <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-              College Website URL
-            </label>
-            <input
-              type="text"
-              value={websiteUrl}
-              onChange={(e) => setWebsiteUrl(e.target.value)}
-              placeholder="https://rvce.edu.in"
-              className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-            />
-          </div>
-          {/* 10. Google College Map */}
-          <div className="relative">
-            <label className="absolute -top-2.5 left-3 bg-white px-1.5 text-[11px] font-semibold text-slate-600 z-10">
-              Google College Map (URL or Location Name)
-            </label>
-            <input
-              type="text"
-              value={mapLocation}
-              onChange={(e) => setMapLocation(e.target.value)}
-              placeholder="RV College of Engineering Bengaluru"
-              className="w-full h-14 px-4 bg-white border border-slate-400 rounded-xl text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
-            />
-          </div>
-          {/* 11. Broadcast Notification Checkbox */}
-          <div className="p-4 bg-[#F0FDF4] rounded-2xl border border-emerald-300 flex items-start gap-3">
-            <input
-              type="checkbox"
-              id="notify-students-check"
-              checked={notifyStudents}
-              onChange={(e) => setNotifyStudents(e.target.checked)}
-              className="mt-1 w-5 h-5 rounded text-[#4F46E5] focus:ring-[#4F46E5] cursor-pointer"
-            />
-            <label htmlFor="notify-students-check" className="cursor-pointer">
-              <span className="text-sm font-bold text-emerald-950 block flex items-center gap-1.5">
-                <span>📢</span> Notify all students about this college / cutoff update
-              </span>
-              <span className="text-[11px] text-emerald-800 block mt-0.5 font-medium">
-                Sends push notification with direct link to College Predictor
-              </span>
-            </label>
-          </div>
-          {/* 12. Main Add College Button */}
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="w-full h-14 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-black shadow-md flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-50"
-          >
-            {isSaving ? (
-              <RefreshCw className="w-5 h-5 animate-spin" />
-            ) : (
-              <>
-                <span className="text-base font-black">➕</span>
-                <span>{editingId ? 'Save College Changes' : 'Add College'}</span>
-              </>
-            )}
-          </button>
-          {/* 13. Send Notification Secondary Button */}
-          <button
-            type="button"
-            onClick={async () => {
-              await sendBroadcast({
-                title: '📢 KCET College Cutoffs Updated',
-                message: 'New college closing ranks & August 2026 fee updates are now live. Explore your eligible colleges now!',
-                type: 'COUNSELLING',
-                actionType: 'NAV_COUNSELLING'
-              });
-              notifySuccess('Notification pushed to all students successfully!', 'Broadcast Sent');
-            }}
-            className="w-full h-14 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-black shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98"
-          >
-            <span className="text-base">🔔</span>
-            <span>📢 Send Notification to Students (Cutoffs Update)</span>
-          </button>
-        </form>
-      </div>
-      {/* Database Colleges Header & List */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
-          <h3 className="text-base font-black text-slate-900">
-            Database Colleges ({colleges.length})
-          </h3>
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Website URL</label>
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search colleges..."
-                className="pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-medium focus:outline-none"
+                value={websiteUrl}
+                onChange={(e) => setWebsiteUrl(e.target.value)}
+                placeholder="https://college.edu.in"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
               />
             </div>
-            <select
-              value={filterDistrict}
-              onChange={(e) => setFilterDistrict(e.target.value)}
-              className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-bold text-slate-700"
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Google Maps Query / Address</label>
+              <input
+                type="text"
+                value={mapQuery}
+                onChange={(e) => setMapQuery(e.target.value)}
+                placeholder="College Name, District"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+            </div>
+
+            {/* College Banner Image */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/50">
+              <p className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-amber-600" />
+                <span>College Banner Image</span>
+              </p>
+              <input
+                type="text"
+                value={imageResUrl}
+                onChange={(e) => setImageResUrl(e.target.value)}
+                placeholder="Image URL (Optional)"
+                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold"
+              />
+              <input
+                ref={bannerInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  try {
+                    const b64 = await compressImageToBase64(f, 1000, 0.8);
+                    setImageResUrl(b64);
+                    notifySuccess('Banner image compressed & attached.', 'Image Ready');
+                  } catch (err: any) {
+                    notifyError(err?.message || 'Failed to process image');
+                  }
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => bannerInputRef.current?.click()}
+                className="w-full py-2.5 px-4 rounded-xl border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-700 text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Upload Banner from Gallery</span>
+              </button>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifyOnSave}
+                onChange={(e) => setNotifyOnSave(e.target.checked)}
+                className="w-4 h-4 accent-indigo-600 rounded"
+              />
+              <span>Send push alert to students on save</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={isSavingCollege}
+              className="w-full py-3 px-4 rounded-full bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-black text-sm shadow-sm flex items-center justify-center gap-2 cursor-pointer"
             >
-              <option value="ALL">All Districts</option>
-              {KARNATAKA_DISTRICTS.map(d => (
-                <option key={d} value={d}>{d}</option>
-              ))}
-            </select>
+              <Plus className="w-4 h-4" />
+              <span>{isSavingCollege ? 'Saving...' : editingId ? 'Update College' : 'Save College'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNotifyAllRecommendation}
+              className="w-full py-2.5 px-4 rounded-full border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Bell className="w-4 h-4" />
+              <span>Notify All Students (College Recommendation)</span>
+            </button>
+          </form>
+
+          {/* Recommendation Database Colleges List */}
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Recommendation Database Colleges ({filteredColleges.length})
+              </h3>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search college, code, district..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            {filteredColleges.map((col) => {
+              const colCutoffs = cutoffs.filter((c) => c.collegeId === col.id);
+              const gmRank = col.cutoffRank || colCutoffs[0]?.categoryCutoffs?.GM || 0;
+              return (
+                <div
+                  key={col.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <h4 className="font-extrabold text-base text-slate-900 truncate">{col.name}</h4>
+                      <p className="text-xs font-semibold text-slate-500">
+                        Code: {col.code || 'N/A'} • {col.district || 'Karnataka'} • {col.collegeType || 'Private'}
+                      </p>
+                      <p className="text-xs font-extrabold text-teal-700">
+                        Fee: ₹{col.tuitionFeePerYear || 0}/yr • NAAC {col.naacGrade || 'A'} • NIRF #{col.nirfRank || 0} • Cutoff #{gmRank}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await requestConfirm({
+                          title: 'Delete Recommendation College?',
+                          itemName: col.name,
+                          message: `Delete ${col.name} and all its branch cutoffs from Firebase?`,
+                          isDestructive: true,
+                        });
+                        if (ok) {
+                          await deleteCollege(col.id);
+                          notifySuccess(`Deleted "${col.name}".`, 'College Deleted');
+                        }
+                      }}
+                      className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      title="Delete College"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {colCutoffs.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {colCutoffs.map((c) => (
+                        <span
+                          key={c.id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-bold"
+                        >
+                          {c.branchCode}: GM #{c.categoryCutoffs?.GM || '-'}
+                          <button
+                            type="button"
+                            onClick={() => deleteCutoff(c.id, col.id, c.branchCode)}
+                            className="text-rose-500 hover:text-rose-700 ml-1 cursor-pointer"
+                            title="Delete branch cutoff"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleLoadCollegeForEdit(col)}
+                      className="py-2 px-3 rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-indigo-700 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit Details</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCutoffModal(col)}
+                      className="py-2 px-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Edit Cutoffs</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
-        {/* College Cards List */}
-        {filteredColleges.length === 0 ? (
-          <div className="text-center py-10 bg-white rounded-2xl border border-slate-200 p-6">
-            <p className="text-sm text-slate-500 font-medium">No colleges match your filter.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredColleges.map((col) => (
-              <div 
-                key={col.id}
-                className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm hover:shadow transition-all space-y-3"
+      )}
+
+      {/* ============================================================ */}
+      {/* SUB-TAB 2: BUTTONS & UI                                      */}
+      {/* ============================================================ */}
+      {subTab === 'buttons' && (
+        <div className="space-y-5">
+          {/* Feature Access & Header Controls */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+            <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-indigo-600" />
+              <span>Feature Access &amp; Header Controls</span>
+            </h3>
+
+            <div className="flex items-center justify-between py-2 border-b border-slate-100">
+              <div>
+                <p className="text-sm font-extrabold text-slate-900">Feature Enabled for Students</p>
+                <p className="text-xs font-semibold text-slate-500">Students can open College Recommendation</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleToggleControlKey('isFeatureEnabled', !collegeRecControl.isFeatureEnabled)}
+                className={`w-12 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                  collegeRecControl.isFeatureEnabled ? 'bg-indigo-600' : 'bg-slate-300'
+                }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h4 className="font-extrabold text-sm text-slate-900">
-                      {col.name} {col.code ? `(${col.code})` : ''}
-                    </h4>
-                    <p className="text-sm text-slate-500 font-medium mt-0.5">
-                      Code: {col.code} • {col.district} • {col.collegeType}
-                    </p>
-                    <p className="text-sm font-bold text-[#4F46E5] mt-1">
-                      Fee: ₹{col.tuitionFeePerYear.toLocaleString()}/yr • NAAC {col.naacGrade} • NIRF #{col.nirfRank || 'N/A'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={async () => {
-                      if (confirm(`Are you sure you want to delete ${col.name}?`)) {
-                        await deleteCollege(col.id);
-                      }
-                    }}
-                    className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
-                    title="Delete College"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-                {/* 2 Bottom Action Buttons */}
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-                  <button
-                    onClick={() => handleEditDetails(col)}
-                    className="h-11 rounded-full bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-sm font-bold shadow-sm flex items-center justify-center gap-1.5 transition-all active:scale-98"
-                  >
-                    <span>✏️</span>
-                    <span>Edit Details</span>
-                  </button>
-                  <button
-                    onClick={() => handleOpenCutoffModal(col)}
-                    className="h-11 rounded-full bg-[#4F46E5] hover:bg-[#4338CA] text-white text-sm font-bold shadow-sm flex items-center justify-center gap-1.5 transition-all active:scale-98"
-                  >
-                    <span>📊</span>
-                    <span>Edit Cutoffs</span>
-                  </button>
-                </div>
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    collegeRecControl.isFeatureEnabled ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-2 border-b border-slate-100">
+              <div>
+                <p className="text-sm font-extrabold text-slate-900">Require Premium Pass</p>
+                <p className="text-xs font-semibold text-slate-500">Shows Premium lock for free users</p>
               </div>
-            ))}
+              <button
+                type="button"
+                onClick={() => handleToggleControlKey('requirePremium', !collegeRecControl.requirePremium)}
+                className={`w-12 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                  collegeRecControl.requirePremium ? 'bg-indigo-600' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                    collegeRecControl.requirePremium ? 'translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Paused / Disabled Message</label>
+              <input
+                type="text"
+                value={headerForm.disabledMessage}
+                onChange={(e) => setHeaderForm({ ...headerForm, disabledMessage: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Student Screen Header Title</label>
+              <input
+                type="text"
+                value={headerForm.headerTitle}
+                onChange={(e) => setHeaderForm({ ...headerForm, headerTitle: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Header Subtitle</label>
+                <input
+                  type="text"
+                  value={headerForm.headerSubtitle}
+                  onChange={(e) => setHeaderForm({ ...headerForm, headerSubtitle: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Top Badge</label>
+                <input
+                  type="text"
+                  value={headerForm.badgeText}
+                  onChange={(e) => setHeaderForm({ ...headerForm, badgeText: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Student Top Notice Banner (Optional)</label>
+              <input
+                type="text"
+                value={headerForm.adminBannerText}
+                onChange={(e) => setHeaderForm({ ...headerForm, adminBannerText: e.target.value })}
+                placeholder="Optional notice banner shown at top of Student Portal"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={isSavingHeader}
+              onClick={handleSaveHeaderSettings}
+              className="w-full py-3 px-4 rounded-full bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white font-black text-sm shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingHeader ? 'Saving...' : 'Save Header & Access Settings'}</span>
+            </button>
           </div>
-        )}
-      </div>
-            {/* Cutoff Management Modal (Exact Screenshot Layout & Real-time Database Connection) */}
-      {cutoffModalCollege && (() => {
-        const collegeCutoffs = cutoffs.filter(c => c && c.collegeId === cutoffModalCollege.id);
 
-        return (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-            <div className="bg-[#F5F4FA] rounded-[30px] max-w-md w-full p-6 shadow-2xl border border-slate-200/80 space-y-4 max-h-[90vh] overflow-y-auto flex flex-col">
-              {/* Header */}
+          {/* Student Portal Buttons & Filters (20 switches) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Student Portal Buttons &amp; Filters
+              </h3>
               <div className="flex items-center gap-2">
-                <span className="text-xl">📊</span>
-                <h3 className="font-extrabold text-base sm:text-lg text-slate-900 leading-tight">
-                  Cutoffs for {cutoffModalCollege.name}
-                </h3>
-              </div>
-
-              {/* Section 1: Set Category Cutoff Ranks */}
-              <div className="space-y-3">
-                <h4 className="font-extrabold text-sm text-slate-900">
-                  Set Category Cutoff Ranks
-                </h4>
-
-                {/* Row 1: Branch Code & Branch Name */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">
-                      Branch Code (e.g. CSE)
-                    </label>
-                    <input
-                      type="text"
-                      value={modalBranchCode}
-                      onChange={(e) => handleBranchCodeInputChange(e.target.value)}
-                      placeholder="CSE"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">
-                      Branch Name
-                    </label>
-                    <input
-                      type="text"
-                      value={modalBranchName}
-                      onChange={(e) => setModalBranchName(e.target.value)}
-                      placeholder="Computer Science & Engineering"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5 truncate"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 2: GM Rank | 2A Rank | 2B Rank */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">GM Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks.GM ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, GM: e.target.value })}
-                      placeholder="120"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">2A Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks['2A'] ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, '2A': e.target.value })}
-                      placeholder="210"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">2B Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks['2B'] ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, '2B': e.target.value })}
-                      placeholder="2300"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 3: 3A Rank | 3B Rank | SC Rank */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">3A Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks['3A'] ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, '3A': e.target.value })}
-                      placeholder="1400"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">3B Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks['3B'] ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, '3B': e.target.value })}
-                      placeholder="1500"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-
-                  <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                    <label className="text-[11px] font-bold text-slate-500 block leading-tight">SC Rank</label>
-                    <input
-                      type="number"
-                      value={modalCategoryRanks.SC ?? ''}
-                      onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, SC: e.target.value })}
-                      placeholder="12000"
-                      className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                    />
-                  </div>
-                </div>
-
-                {/* Row 4: ST Rank (Full Width) */}
-                <div className="relative bg-white rounded-2xl border border-slate-300 p-2.5 pt-1.5 focus-within:border-indigo-600 focus-within:ring-1 focus-within:ring-indigo-600 shadow-sm">
-                  <label className="text-[11px] font-bold text-slate-500 block leading-tight">ST Rank</label>
-                  <input
-                    type="number"
-                    value={modalCategoryRanks.ST ?? ''}
-                    onChange={(e) => setModalCategoryRanks({ ...modalCategoryRanks, ST: e.target.value })}
-                    placeholder="18000"
-                    className="w-full font-black text-slate-900 text-sm focus:outline-none bg-transparent mt-0.5"
-                  />
-                </div>
-
-                {/* Save Button (Green Pill) */}
                 <button
                   type="button"
-                  onClick={handleSaveModalCutoff}
-                  className="w-full py-3 rounded-2xl bg-[#10B981] hover:bg-[#059669] text-white font-black text-sm shadow-md flex items-center justify-center gap-2 transition-all active:scale-98"
+                  onClick={() => handleSetAllSwitches(true)}
+                  className="px-3.5 py-1.5 rounded-full border border-indigo-300 text-indigo-700 hover:bg-indigo-50 text-xs font-extrabold cursor-pointer"
                 >
-                  <span className="text-base">💾</span>
-                  <span>Save Branch Cutoff</span>
+                  All ON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetAllSwitches(false)}
+                  className="px-3.5 py-1.5 rounded-full border border-slate-300 text-slate-600 hover:bg-slate-50 text-xs font-extrabold cursor-pointer"
+                >
+                  All OFF
                 </button>
               </div>
+            </div>
 
-              {/* Section 2: Existing Saved Cutoffs List */}
-              <div className="space-y-2.5 pt-2 border-t border-slate-200/80">
-                <h4 className="font-extrabold text-sm text-slate-900">
-                  Existing Saved Cutoffs ({collegeCutoffs.length})
-                </h4>
-
-                {collegeCutoffs.length === 0 ? (
-                  <div className="p-3 bg-white rounded-2xl border border-slate-200 text-center text-xs font-semibold text-slate-500">
-                    No cutoffs saved for this college yet. Use the form above to add branch cutoffs.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {collegeCutoffs.map((cut) => (
+            <div className="divide-y divide-slate-100">
+              {PORTAL_TOGGLE_ITEMS.map((item) => {
+                const enabled = Boolean(collegeRecControl[item.key]);
+                return (
+                  <div key={item.key} className="py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-extrabold text-slate-900">{item.title}</p>
+                      <p className="text-xs font-semibold text-slate-500">{item.desc}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleControlKey(item.key, !enabled)}
+                      className={`w-12 h-6 rounded-full transition-colors p-0.5 shrink-0 cursor-pointer ${
+                        enabled ? 'bg-indigo-600' : 'bg-slate-300'
+                      }`}
+                    >
                       <div
-                        key={cut.id}
-                        className="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200 flex items-center justify-between gap-2"
-                      >
-                        <span className="font-extrabold text-slate-800 text-xs sm:text-sm">
-                          {cut.branchCode}: GM #{cut.categoryCutoffs?.GM ?? 0} | 2A #{cut.categoryCutoffs?.['2A'] ?? 0} | SC #{cut.categoryCutoffs?.SC ?? 0}
-                        </span>
+                        className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                          enabled ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
+      {/* ============================================================ */}
+      {/* SUB-TAB 3: OPTIONS & CUSTOM                                  */}
+      {/* ============================================================ */}
+      {subTab === 'options' && (
+        <div className="space-y-5">
+          {/* 1. Rank Range Options */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <ListChecks className="w-4 h-4 text-indigo-600" />
+              <span>Rank Range Options (Add / Delete)</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="text"
+                value={newRankLabel}
+                onChange={(e) => setNewRankLabel(e.target.value)}
+                placeholder="Label (e.g. 1 - 1,000)"
+                className="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={newRankNum}
+                onChange={(e) => setNewRankNum(e.target.value.replace(/\D/g, ''))}
+                placeholder="Rank #"
+                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const lbl = newRankLabel.trim();
+                const rnk = parseInt(newRankNum || '0', 10);
+                if (!lbl || !rnk) {
+                  notifyError('Enter both Label and numeric Rank #.');
+                  return;
+                }
+                const next = [
+                  ...collegeRecControl.rankRanges,
+                  { id: crypto.randomUUID(), label: lbl, representativeRank: rnk },
+                ];
+                await saveCollegeRecControl({ ...collegeRecControl, rankRanges: next });
+                setNewRankLabel('');
+                setNewRankNum('');
+              }}
+              className="w-full py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+            >
+              + Add Rank Range
+            </button>
+            {collegeRecControl.rankRanges.length === 0 ? (
+              <p className="text-xs font-semibold text-slate-400">No rank ranges configured yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {collegeRecControl.rankRanges.map((r) => (
+                  <span
+                    key={r.id}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold"
+                  >
+                    {r.label} (#{r.representativeRank})
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveCollegeRecControl({
+                          ...collegeRecControl,
+                          rankRanges: collegeRecControl.rankRanges.filter((x) => x.id !== r.id),
+                        })
+                      }
+                      className="text-rose-600 hover:text-rose-800 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2-5. Categories, Preferred Branches, Districts, College Types */}
+          {(
+            [
+              {
+                title: 'Categories (Add / Delete)',
+                placeholder: 'Category Code (e.g. GM, 2A, SC)',
+                key: 'categories' as const,
+                val: newCategory,
+                setVal: setNewCategory,
+                uppercase: true,
+              },
+              {
+                title: 'Preferred Branches (Add / Delete)',
+                placeholder: 'Branch Name or Code (e.g. CSE)',
+                key: 'branches' as const,
+                val: newBranch,
+                setVal: setNewBranch,
+                uppercase: false,
+              },
+              {
+                title: 'Districts (Add / Delete)',
+                placeholder: 'District Name (e.g. Bengaluru Urban)',
+                key: 'districts' as const,
+                val: newDistrict,
+                setVal: setNewDistrict,
+                uppercase: false,
+              },
+              {
+                title: 'College Types (Add / Delete)',
+                placeholder: 'Type (e.g. Autonomous, Government, Private)',
+                key: 'collegeTypes' as const,
+                val: newCollegeType,
+                setVal: setNewCollegeType,
+                uppercase: false,
+              },
+            ] as const
+          ).map((sec) => {
+            const items = collegeRecControl[sec.key];
+            return (
+              <div key={sec.key} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                <h3 className="text-base font-extrabold text-slate-900">{sec.title}</h3>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={sec.val}
+                    onChange={(e) => sec.setVal(e.target.value)}
+                    placeholder={sec.placeholder}
+                    className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      let clean = sec.val.trim();
+                      if (!clean) return;
+                      if (sec.uppercase) clean = clean.toUpperCase();
+                      if (items.some((x) => x.toLowerCase() === clean.toLowerCase())) return;
+                      await saveCollegeRecControl({ ...collegeRecControl, [sec.key]: [...items, clean] });
+                      sec.setVal('');
+                    }}
+                    className="px-5 py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+                  >
+                    Add
+                  </button>
+                </div>
+                {items.length === 0 ? (
+                  <p className="text-xs font-semibold text-slate-400">No options added yet.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {items.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-800 border border-slate-200 text-xs font-bold"
+                      >
+                        {item}
                         <button
                           type="button"
-                          onClick={async () => {
-                            const ok = await requestConfirm({
-                              title: 'Delete Branch Cutoff',
-                              itemName: `${cut.branchCode} - ${cutoffModalCollege?.name || 'College'}`,
-                              message: `Are you sure you want to delete the cutoff matrix for ${cut.branchCode}? Both Web and Android apps will no longer show these cutoffs.`,
-                              isDestructive: true
-                            });
-                            if (ok) {
-                              await deleteCutoff(cut.id);
-                              notifySuccess(`Deleted ${cut.branchCode} cutoff from ${cutoffModalCollege?.name || 'college'}.`, 'Cutoff Deleted');
-                            }
-                          }}
-                          className="p-1.5 text-[#DC2626] hover:bg-rose-50 rounded-lg transition-colors shrink-0"
-                          title="Delete Cutoff"
+                          onClick={() =>
+                            saveCollegeRecControl({
+                              ...collegeRecControl,
+                              [sec.key]: items.filter((x) => x !== item),
+                            })
+                          }
+                          className="text-rose-600 hover:text-rose-800 cursor-pointer"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          ×
                         </button>
-                      </div>
+                      </span>
                     ))}
                   </div>
                 )}
               </div>
+            );
+          })}
 
-              {/* Footer Done Button */}
-              <div className="flex justify-end pt-2 border-t border-slate-200/80">
-                <button
-                  type="button"
-                  onClick={() => setCutoffModalCollege(null)}
-                  className="px-8 py-2.5 rounded-2xl bg-[#5B4DFB] hover:bg-[#4E3EF8] text-white font-black text-sm shadow-md transition-all active:scale-95"
-                >
-                  Done
-                </button>
+          {/* 6. Custom Student Portal Buttons */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3.5">
+            <h3 className="text-base font-extrabold text-slate-900">
+              ⚡ Custom Student Portal Buttons (Add / Delete)
+            </h3>
+
+            <div className="grid grid-cols-4 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Icon</label>
+                <input
+                  type="text"
+                  value={customEmoji}
+                  onChange={(e) => setCustomEmoji(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-center text-sm font-bold"
+                />
+              </div>
+              <div className="col-span-3">
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Button Label *</label>
+                <input
+                  type="text"
+                  value={customLabel}
+                  onChange={(e) => setCustomLabel(e.target.value)}
+                  placeholder="Button Label *"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
               </div>
             </div>
-          </div>
-        );
-      })()}
 
+            <div className="flex flex-wrap gap-2">
+              {[
+                { label: 'Open URL', type: 'OPEN_URL' },
+                { label: 'Show Notice', type: 'SHOW_NOTICE' },
+                { label: '1-on-1 Chat', type: 'NAV_SENIOR_CHAT' },
+                { label: 'Student Connect', type: 'NAV_STUDENT_CONNECT' },
+              ].map((a) => (
+                <button
+                  key={a.type}
+                  type="button"
+                  onClick={() => setCustomActionType(a.type)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border cursor-pointer ${
+                    customActionType === a.type
+                      ? 'bg-indigo-100 text-indigo-800 border-indigo-400'
+                      : 'bg-white text-slate-700 border-slate-300'
+                  }`}
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+
+            {(customActionType === 'OPEN_URL' || customActionType === 'SHOW_NOTICE') && (
+              <div className="relative">
+                <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={customTarget}
+                  onChange={(e) => setCustomTarget(e.target.value)}
+                  placeholder={
+                    customActionType === 'OPEN_URL'
+                      ? 'Target Website / Link URL'
+                      : 'Notice message to display in popup'
+                  }
+                  className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={async () => {
+                if (!customLabel.trim()) {
+                  notifyError('Button Label is required.');
+                  return;
+                }
+                const newBtn: AdminCustomControlButton = {
+                  id: crypto.randomUUID(),
+                  label: customLabel.trim(),
+                  emoji: customEmoji.trim() || '🔗',
+                  actionType: customActionType,
+                  actionTarget: customTarget.trim(),
+                  colorHex: '#0D9488',
+                  isEnabled: true,
+                };
+                await saveCollegeRecControl({
+                  ...collegeRecControl,
+                  customButtons: [...collegeRecControl.customButtons, newBtn],
+                });
+                setCustomLabel('');
+                setCustomTarget('');
+              }}
+              className="w-full py-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black cursor-pointer"
+            >
+              + Add Custom Button
+            </button>
+
+            {collegeRecControl.customButtons.length > 0 && (
+              <div className="space-y-2 pt-2">
+                {collegeRecControl.customButtons.map((btn) => (
+                  <div
+                    key={btn.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-slate-900 truncate">
+                        {btn.emoji} {btn.label} ({btn.actionType})
+                      </p>
+                      {btn.actionTarget && (
+                        <p className="text-[11px] font-semibold text-slate-500 truncate">{btn.actionTarget}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveCollegeRecControl({
+                          ...collegeRecControl,
+                          customButtons: collegeRecControl.customButtons.filter((b) => b.id !== btn.id),
+                        })
+                      }
+                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: Edit Branch & Category Cutoffs                        */}
+      {/* ============================================================ */}
+      {cutoffModalCollege && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setCutoffModalCollege(null)}
+        >
+          <form
+            onSubmit={handleSaveBranchCutoff}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Edit Branch Cutoffs</h3>
+                <p className="text-xs font-semibold text-slate-500">{cutoffModalCollege.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCutoffModalCollege(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Branch Code</label>
+                <input
+                  type="text"
+                  value={modalBranchCode}
+                  onChange={(e) => handleBranchCodeChange(e.target.value)}
+                  placeholder="CSE / ISE / ECE / ALL"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Branch Name</label>
+                <input
+                  type="text"
+                  value={modalBranchName}
+                  onChange={(e) => setModalBranchName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {CUTOFF_CATEGORIES.map((cat) => (
+                <div key={cat}>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">{cat}</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={modalCategoryRanks[cat] || ''}
+                    onChange={(e) =>
+                      setModalCategoryRanks((prev) => ({
+                        ...prev,
+                        [cat]: e.target.value.replace(/\D/g, ''),
+                      }))
+                    }
+                    placeholder="Rank"
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCutoffModalCollege(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-extrabold text-slate-700 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Save Branch Cutoff</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

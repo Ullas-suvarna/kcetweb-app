@@ -27,7 +27,8 @@ import {
   StudentConnectMember,
   StudentConnectTypingUser,
   AdminPricingConfig,
-  CutoffRoundDocument
+  CutoffRoundDocument,
+  CollegeRecommendationControlConfig
 } from '../types';
 import {
   INITIAL_QUESTIONS,
@@ -54,7 +55,7 @@ import {
 } from '../services/mockData';
 import { ToastContainer, ToastItem, ToastType } from '../components/common/Toast';
 import { ConfirmModal, ConfirmDialogState } from '../components/common/ConfirmModal';
-import { db, rtdb, auth, signInWithEmailAndPassword, signOut, collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, onSnapshot, query, orderBy, fsServerTimestamp, writeBatch, ref, rtdbSet, rtdbGet, rtdbUpdate, rtdbPush, rtdbRemove, rtdbQuery, orderByChild, equalTo, onValue, ADMIN_IDENTIFIER } from '../services/firebase';
+import { db, rtdb, auth, signInWithEmailAndPassword, signOut, collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, onSnapshot, query, where, orderBy, fsServerTimestamp, writeBatch, ref, rtdbSet, rtdbGet, rtdbUpdate, rtdbPush, rtdbRemove, rtdbQuery, orderByChild, equalTo, onValue, ADMIN_IDENTIFIER } from '../services/firebase';
 import {
   STUDENT_CONNECT_ROOT,
   FS_STUDENT_CONNECT_MESSAGES,
@@ -189,7 +190,7 @@ interface AdminDataContextType {
   saveCollege: (c: College) => Promise<void>;
   deleteCollege: (id: string) => Promise<void>;
   saveCutoff: (cutoff: BranchCutoff) => Promise<void>;
-  deleteCutoff: (id: string) => Promise<void>;
+  deleteCutoff: (id: string, collegeId?: string, branchCode?: string) => Promise<void>;
   saveBranch: (b: EngineeringBranch) => Promise<void>;
   deleteBranch: (id: string) => Promise<void>;
   // ⚔️ 1 vs 1 Challenges
@@ -250,6 +251,9 @@ interface AdminDataContextType {
   }) => Promise<boolean>;
   deleteCutoffRound: (roundNumber: number) => Promise<boolean>;
   fetchCutoffRoundBase64: (round: CutoffRoundDocument) => Promise<string>;
+  // 🏛️ College Recommendation Admin Center Control Config
+  collegeRecControl: CollegeRecommendationControlConfig;
+  saveCollegeRecControl: (config: CollegeRecommendationControlConfig) => Promise<boolean>;
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -434,6 +438,45 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // 📊 Previous Year Cutoff Documents (3 Round Slots)
   const [cutoffRounds, setCutoffRounds] = useState<CutoffRoundDocument[]>([]);
+
+  // 🏛️ College Recommendation Admin Center Control Config
+  const DEFAULT_COLLEGE_REC_CONTROL: CollegeRecommendationControlConfig = {
+    isFeatureEnabled: true,
+    disabledMessage: 'College Recommendation is currently paused by Admin.',
+    requirePremium: true,
+    headerTitle: 'College Recommendation',
+    headerSubtitle: 'Admin Managed Rank & Cutoff Analyzer',
+    badgeText: 'LIVE',
+    adminBannerText: '',
+    showRankRangeDropdown: true,
+    showCategoryDropdown: true,
+    showBranchFilterDropdown: true,
+    showFiltersButton: true,
+    showFindButton: true,
+    showDistrictFilter: true,
+    showCollegeTypeFilter: true,
+    showHostelFilter: true,
+    showNirfFilter: true,
+    showHistoryButton: true,
+    showCompareButton: true,
+    showShareButton: true,
+    showFavoriteButton: true,
+    showViewDetailsButton: true,
+    showMapsButton: true,
+    showWebsiteButton: true,
+    showAdmissionChanceBadge: true,
+    showAiExplanationBox: true,
+    showPlacementStats: true,
+    showFeeBreakdown: true,
+    rankRanges: [],
+    categories: [],
+    districts: [],
+    collegeTypes: [],
+    branches: [],
+    customButtons: [],
+    updatedAtMillis: 0,
+  };
+  const [collegeRecControl, setCollegeRecControl] = useState<CollegeRecommendationControlConfig>(DEFAULT_COLLEGE_REC_CONTROL);
 
   const isMaintenanceActive = isMaintenanceEffectivelyActive(maintenanceConfig, maintenanceNowMs);
   const maintenanceRemainingMillis = getMaintenanceRemainingMillis(maintenanceConfig, maintenanceNowMs);
@@ -1165,13 +1208,60 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           setHelplines(list);
         }
       }, () => {}));
-      // 14. Colleges
+      // 14. Colleges (Exact match with Android observeColleges aliases)
       unsubs.push(onSnapshot(collection(db, 'colleges'), (snap) => {
-        if (!snap.empty) {
-          const list: College[] = [];
-          snap.forEach(d => list.push({ id: d.id, ...d.data() } as College));
-          setColleges(list);
+        const list: College[] = [];
+        snap.forEach(d => {
+          const v = d.data() as any;
+          const name = String(v?.name || v?.collegeName || v?.college_name || '').trim();
+          if (!name) return;
+          list.push({
+            id: String(v?.id || d.id),
+            name,
+            code: String(v?.code || v?.collegeCode || v?.college_code || ''),
+            district: String(v?.district || v?.place || v?.city || ''),
+            collegeType: String(v?.collegeType || v?.college_type || v?.type || 'Private') as any,
+            imageResUrl: String(v?.imageResUrl || v?.image_url || v?.image || v?.banner || ''),
+            logoResUrl: String(v?.logoResUrl || v?.logo_url || v?.logo || ''),
+            naacGrade: String(v?.naacGrade || v?.naac_grade || v?.naac || 'A') as any,
+            nirfRank: Number(v?.nirfRank ?? v?.nirf_rank ?? 0) || 0,
+            tuitionFeePerYear: Number(v?.tuitionFeePerYear ?? v?.tuition_fee ?? 0) || 0,
+            hostelFeePerYear: Number(v?.hostelFeePerYear ?? v?.hostel_fee ?? 0) || 0,
+            highestPackageLpa: Number(v?.highestPackageLpa ?? v?.highest_package ?? 0) || 0,
+            avgPackageLpa: Number(v?.avgPackageLpa ?? v?.avg_package ?? 0) || 0,
+            placementPercentage: Number(v?.placementPercentage ?? v?.placement_percentage ?? 0) || 0,
+            topRecruiters: Array.isArray(v?.topRecruiters) ? v.topRecruiters.map(String) : [],
+            studentRating: Number(v?.studentRating ?? v?.rating ?? 0) || 0,
+            hasHostel: v?.hasHostel === true || v?.hasHostel === 'true',
+            websiteUrl: String(v?.websiteUrl || v?.website_url || v?.website || ''),
+            mapLocationQuery: String(v?.mapLocationQuery || v?.map_location_query || v?.mapLocation || v?.location || ''),
+            distanceKmFromBlr: Number(v?.distanceKmFromBlr ?? v?.distance ?? 0) || 0,
+            brochureUrl: String(v?.brochureUrl || v?.brochure_url || v?.brochure || ''),
+            cutoffRank: Number(v?.cutoffRank ?? v?.cutoff_rank ?? v?.cutoff ?? v?.gmCutoff ?? v?.gm_cutoff ?? v?.gmRank ?? v?.rank ?? 0) || 0,
+            categoryCutoffs: v?.categoryCutoffs && typeof v.categoryCutoffs === 'object' ? v.categoryCutoffs : undefined,
+          });
+        });
+        setColleges(list);
+      }, () => {}));
+
+      // 14b. College Recommendation Control Config (admin_config/college_recommendation_control)
+      unsubs.push(onSnapshot(doc(db, 'admin_config', 'college_recommendation_control'), (snap) => {
+        if (!snap.exists()) {
+          setCollegeRecControl(DEFAULT_COLLEGE_REC_CONTROL);
+          return;
         }
+        const v = snap.data() as any;
+        setCollegeRecControl({
+          ...DEFAULT_COLLEGE_REC_CONTROL,
+          ...v,
+          rankRanges: Array.isArray(v?.rankRanges) ? v.rankRanges : [],
+          categories: Array.isArray(v?.categories) ? v.categories : [],
+          districts: Array.isArray(v?.districts) ? v.districts : [],
+          collegeTypes: Array.isArray(v?.collegeTypes) ? v.collegeTypes : [],
+          branches: Array.isArray(v?.branches) ? v.branches : [],
+          customButtons: Array.isArray(v?.customButtons) ? v.customButtons : [],
+          updatedAtMillis: Number(v?.updatedAtMillis || 0),
+        });
       }, () => {}));
       // 15. Branch Cutoffs (Exact match with Android /branch_cutoffs schema)
       unsubs.push(onSnapshot(collection(db, 'branch_cutoffs'), (snap) => {
@@ -3622,47 +3712,76 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       console.warn('Rejected receipt locally', e);
     }
   };
-  // 11. Colleges & Cutoffs
+  // 11. Colleges & Cutoffs (1:1 parity with Android FirebaseService.saveCollege/deleteCollege/saveBranchCutoff)
   const saveCollege = async (c: College) => {
+    const id = (c.id || '').trim() || `col_${Date.now()}`;
+    const cleanCollege: College = { ...c, id };
     setColleges(prev => {
-      const idx = prev.findIndex(item => item.id === c.id);
+      const idx = prev.findIndex(item => item.id === id);
       if (idx >= 0) {
         const u = [...prev];
-        u[idx] = c;
+        u[idx] = cleanCollege;
         return u;
       }
-      return [c, ...prev];
+      return [cleanCollege, ...prev];
     });
     try {
-      await setDoc(doc(db, 'colleges', c.id), c);
+      const docMap: Record<string, any> = {
+        id,
+        name: cleanCollege.name || '',
+        code: cleanCollege.code || '',
+        district: cleanCollege.district || '',
+        collegeType: cleanCollege.collegeType || '',
+        imageResUrl: cleanCollege.imageResUrl || '',
+        logoResUrl: cleanCollege.logoResUrl || '',
+        naacGrade: cleanCollege.naacGrade || '',
+        nirfRank: Number(cleanCollege.nirfRank) || 0,
+        tuitionFeePerYear: Number(cleanCollege.tuitionFeePerYear) || 0,
+        hostelFeePerYear: Number(cleanCollege.hostelFeePerYear) || 0,
+        highestPackageLpa: Number(cleanCollege.highestPackageLpa) || 0,
+        avgPackageLpa: Number(cleanCollege.avgPackageLpa) || 0,
+        placementPercentage: Number(cleanCollege.placementPercentage) || 0,
+        topRecruiters: Array.isArray(cleanCollege.topRecruiters) ? cleanCollege.topRecruiters : [],
+        studentRating: Number(cleanCollege.studentRating) || 0,
+        hasHostel: Boolean(cleanCollege.hasHostel),
+        websiteUrl: cleanCollege.websiteUrl || '',
+        mapLocationQuery: cleanCollege.mapLocationQuery || '',
+        distanceKmFromBlr: Number(cleanCollege.distanceKmFromBlr) || 0,
+        brochureUrl: cleanCollege.brochureUrl || '',
+        cutoffRank: Number(cleanCollege.cutoffRank) || 0,
+      };
+      if (cleanCollege.categoryCutoffs) {
+        docMap.categoryCutoffs = cleanCollege.categoryCutoffs;
+      }
+      await setDoc(doc(db, 'colleges', id), docMap);
     } catch (e) {
       console.warn('Saved college locally', e);
     }
   };
   const deleteCollege = async (id: string) => {
+    if (!id) return;
     setColleges(prev => prev.filter(c => c.id !== id));
-    // Also remove cutoffs for this college
     setCutoffs(prev => prev.filter(cut => cut.collegeId !== id));
     try {
       await deleteDoc(doc(db, 'colleges', id));
-      await setDoc(doc(db, 'deleted_colleges', id), { collegeId: id, deletedAt: Date.now() });
+      // Clean up any branch_cutoffs associated with this recommendation college
+      const qSnap = await getDocs(query(collection(db, 'branch_cutoffs'), where('collegeId', '==', id)));
+      for (const d of qSnap.docs) {
+        await deleteDoc(d.ref).catch(() => {});
+      }
     } catch (e) {
       console.warn('Deleted college locally', e);
     }
   };
   const saveCutoff = async (cutoff: BranchCutoff) => {
-    const cleanBranch = cutoff.branchCode.toUpperCase().trim();
+    const cleanBranch = (cutoff.branchCode || '').toUpperCase().trim() || 'ALL';
     const docId = `${cutoff.collegeId}_${cleanBranch}`;
 
-    const categoryMap: Record<string, number> = {
-      GM: Number(cutoff.categoryCutoffs?.GM) || 1200,
-      '2A': Number(cutoff.categoryCutoffs?.['2A']) || 2100,
-      '2B': Number(cutoff.categoryCutoffs?.['2B']) || 2300,
-      '3A': Number(cutoff.categoryCutoffs?.['3A']) || 1400,
-      '3B': Number(cutoff.categoryCutoffs?.['3B']) || 1500,
-      SC: Number(cutoff.categoryCutoffs?.SC) || 12000,
-      ST: Number(cutoff.categoryCutoffs?.ST) || 18000
-    };
+    const categoryMap: Record<string, number> = {};
+    Object.entries(cutoff.categoryCutoffs || {}).forEach(([k, v]) => {
+      const num = Number(v);
+      if (num > 0) categoryMap[k.toUpperCase().trim()] = num;
+    });
 
     const payload = {
       collegeId: cutoff.collegeId,
@@ -3695,13 +3814,25 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     // Writes to the exact Firestore path /branch_cutoffs/{collegeId}_{branchCode} used by Android
-    await setDoc(doc(db, 'branch_cutoffs', docId), payload, { merge: true });
+    await setDoc(doc(db, 'branch_cutoffs', docId), payload);
+
+    // Side effect matching Android FirebaseService.saveBranchCutoff: update GM cutoffRank & categoryCutoffs on colleges/{collegeId}
+    const gm = categoryMap['GM'];
+    if (gm && gm > 0 && cutoff.collegeId) {
+      try {
+        await updateDoc(doc(db, 'colleges', cutoff.collegeId), {
+          cutoffRank: gm,
+          categoryCutoffs: categoryMap
+        });
+      } catch (e) {}
+    }
   };
 
   const deleteCutoff = async (id: string, collegeId?: string, branchCode?: string) => {
     let docId = id;
-    if (collegeId && branchCode) {
-      docId = `${collegeId}_${branchCode.toUpperCase().trim()}`;
+    const cleanBranch = (branchCode || '').toUpperCase().trim();
+    if (collegeId && cleanBranch) {
+      docId = `${collegeId}_${cleanBranch}`;
     } else if (!docId.includes('_')) {
       const target = cutoffs.find(c => c.id === id);
       if (target) {
@@ -3716,6 +3847,12 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
 
     await deleteDoc(doc(db, 'branch_cutoffs', docId));
+    if (collegeId && cleanBranch) {
+      const strippedId = `${collegeId.replace(/^col_/, '')}_${cleanBranch}`;
+      if (strippedId !== docId) {
+        try { await deleteDoc(doc(db, 'branch_cutoffs', strippedId)); } catch (e) {}
+      }
+    }
     if (docId !== id) {
       try { await deleteDoc(doc(db, 'branch_cutoffs', id)); } catch (e) {}
     }
@@ -4373,6 +4510,23 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const chunks = await Promise.all(chunkPromises);
     return chunks.join('');
   };
+
+  // 🏛️ College Recommendation Admin Center Control Config
+  const saveCollegeRecControl = async (config: CollegeRecommendationControlConfig): Promise<boolean> => {
+    const nextConfig: CollegeRecommendationControlConfig = {
+      ...config,
+      updatedAtMillis: Date.now(),
+    };
+    setCollegeRecControl(nextConfig);
+    try {
+      await setDoc(doc(db, 'admin_config', 'college_recommendation_control'), nextConfig);
+      return true;
+    } catch (err: any) {
+      console.error('saveCollegeRecControl error:', err);
+      notifyError('Failed to save College Recommendation settings: ' + (err?.message || 'Unknown error'));
+      return false;
+    }
+  };
   return (
     <AdminDataContext.Provider
       value={{
@@ -4497,7 +4651,10 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         cutoffRounds,
         saveCutoffRound,
         deleteCutoffRound,
-        fetchCutoffRoundBase64
+        fetchCutoffRoundBase64,
+        // 🏛️ College Recommendation Admin Center Control Config
+        collegeRecControl,
+        saveCollegeRecControl
       }}
     >
       {children}

@@ -107,7 +107,7 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     },
     { 
       id: 'colleges', 
-      name: '🏛️ Colleges & Cutoffs', 
+      name: '🏛️ College Recommendation', 
       badge: colleges.length 
     },
     { 
