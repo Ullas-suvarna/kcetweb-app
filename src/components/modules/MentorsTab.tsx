@@ -123,7 +123,7 @@ export const MentorsTab: React.FC = () => {
 
   const [activeMainTab, setActiveMainTab] = useState<'bookings' | 'mentors' | 'globalChat'>('bookings');
 
-  // 🌐 Admin-Controlled Senior Global Chat State (/oneToOneChats/senior_chat_global)
+  // 🌐 Admin-Controlled Senior Global Chat State (/oneToOneChats/senior_chat_global/*)
   const [globalChatMessages, setGlobalChatMessages] = useState<Array<{
     messageId: string;
     senderId?: string;
@@ -131,12 +131,28 @@ export const MentorsTab: React.FC = () => {
     senderName?: string;
     senderRole?: string;
     isAdmin?: boolean;
+    topicTag?: string;
+    isPinned?: boolean;
+    replyToMessageId?: string;
+    replyToSenderName?: string;
+    replyToPreview?: string;
+    deliveredTo?: Record<string, boolean>;
+    readBy?: Record<string, boolean>;
     message?: string;
     timestamp?: number;
   }>>([]);
   const [globalChatPaused, setGlobalChatPaused] = useState<boolean>(false);
   const [globalChatPauseReason, setGlobalChatPauseReason] = useState<string>('');
   const [globalChatPinnedNotice, setGlobalChatPinnedNotice] = useState<string>('');
+  const [globalChatSlowMode, setGlobalChatSlowMode] = useState<number>(0);
+  const [globalTopicFilter, setGlobalTopicFilter] = useState<string>('All');
+  const [adminGlobalTopicTag, setAdminGlobalTopicTag] = useState<string>('General');
+  const [adminGlobalReplyTo, setAdminGlobalReplyTo] = useState<{ messageId: string; senderName: string; preview: string } | null>(null);
+  const [globalTypingText, setGlobalTypingText] = useState<string>('');
+  const [globalBlocks, setGlobalBlocks] = useState<Record<string, any>>({});
+  const [blockTargetEmail, setBlockTargetEmail] = useState<string>('');
+  const [blockDurationMins, setBlockDurationMins] = useState<number>(60);
+  const [blockReason, setBlockReason] = useState<string>('Spam / Policy violation');
   const [adminGlobalMsgInput, setAdminGlobalMsgInput] = useState<string>('');
 
   useEffect(() => {
@@ -157,20 +173,45 @@ export const MentorsTab: React.FC = () => {
       setGlobalChatPaused(ctrl.isChatPaused === true);
       setGlobalChatPauseReason(ctrl.pauseReason || '');
       setGlobalChatPinnedNotice(ctrl.pinnedNotice || '');
+      setGlobalChatSlowMode(Number(ctrl.slowModeSeconds) || 0);
+    });
+
+    const blocksRef = ref(rtdb, 'oneToOneChats/senior_chat_global/blocks');
+    const unsubBlocks = onValue(blocksRef, (snap) => {
+      setGlobalBlocks(snap.val() || {});
+    });
+
+    const typingRef = ref(rtdb, 'oneToOneChats/senior_chat_global/typing');
+    const unsubTyping = onValue(typingRef, (snap) => {
+      const val = snap.val() || {};
+      const myUid = auth.currentUser?.uid || '';
+      const now = Date.now();
+      const names = Object.values(val)
+        .filter((t: any) => t && t.isTyping === true && t.uid !== myUid && (now - (t.lastTypingAt || 0)) <= 15000)
+        .map((t: any) => (t.name || 'Mentor').trim());
+      setGlobalTypingText(
+        names.length === 0 ? '' :
+        names.length === 1 ? `${names[0]} is typing...` :
+        names.length === 2 ? `${names[0]} and ${names[1]} are typing...` :
+        `${names.length} mentors are typing...`
+      );
     });
 
     return () => {
       unsubMsgs();
       unsubCtrl();
+      unsubBlocks();
+      unsubTyping();
     };
   }, []);
 
-  const handleSaveGlobalControls = async (nextPaused: boolean, nextReason: string, nextNotice: string) => {
+  const handleSaveGlobalControls = async (nextPaused: boolean, nextReason: string, nextNotice: string, nextSlowSec: number = globalChatSlowMode) => {
     try {
       await rtdbSet(ref(rtdb, 'oneToOneChats/senior_chat_global/controls'), {
         isChatPaused: nextPaused,
         pauseReason: nextReason.trim(),
         pinnedNotice: nextNotice.trim(),
+        slowModeSeconds: Number(nextSlowSec) || 0,
         updatedAt: Date.now(),
         updatedBy: 'Admin'
       });
@@ -193,12 +234,66 @@ export const MentorsTab: React.FC = () => {
         senderRole: 'ADMIN',
         isAdmin: true,
         sentBySenior: true,
+        topicTag: adminGlobalTopicTag,
+        replyToMessageId: adminGlobalReplyTo?.messageId || '',
+        replyToSenderName: adminGlobalReplyTo?.senderName || '',
+        replyToPreview: adminGlobalReplyTo?.preview || '',
+        isPinned: false,
+        deliveredTo: {},
+        readBy: {},
         message: adminGlobalMsgInput.trim(),
         timestamp: Date.now()
       });
       setAdminGlobalMsgInput('');
+      setAdminGlobalReplyTo(null);
     } catch (err: any) {
       notifyError('Failed to send message: ' + (err?.message || err));
+    }
+  };
+
+  const handleTogglePinGlobalMessage = async (messageId: string, currentPinned: boolean) => {
+    if (!messageId) return;
+    try {
+      await rtdbSet(ref(rtdb, 'oneToOneChats/senior_chat_global/messages/' + messageId + '/isPinned'), !currentPinned);
+      notifyInfo(!currentPinned ? 'Message pinned.' : 'Message unpinned.');
+    } catch (err: any) {
+      notifyError('Failed to pin/unpin: ' + (err?.message || err));
+    }
+  };
+
+  const handleBlockMentorGlobalChat = async () => {
+    const cleanEmail = blockTargetEmail.trim().toLowerCase();
+    if (!cleanEmail) {
+      notifyWarning('Select or enter a mentor email to restrict.');
+      return;
+    }
+    const key = cleanEmail.replace(/[^a-z0-9_]/g, '_');
+    const isPerm = blockDurationMins <= 0;
+    const now = Date.now();
+    try {
+      await rtdbSet(ref(rtdb, 'oneToOneChats/senior_chat_global/blocks/' + key), {
+        blockKey: key,
+        mentorEmail: cleanEmail,
+        isPermanent: isPerm,
+        durationMinutes: blockDurationMins,
+        blockedAtMillis: now,
+        blockedUntilMillis: isPerm ? 0 : now + blockDurationMins * 60_000,
+        reason: blockReason.trim() || 'Restricted by Admin',
+        blockedBy: 'Admin'
+      });
+      setBlockTargetEmail('');
+      notifyWarning(`Restricted ${cleanEmail} in Senior Global Chat.`);
+    } catch (err: any) {
+      notifyError('Failed to block mentor: ' + (err?.message || err));
+    }
+  };
+
+  const handleUnblockMentorGlobalChat = async (blockKey: string) => {
+    try {
+      await rtdbRemove(ref(rtdb, 'oneToOneChats/senior_chat_global/blocks/' + blockKey));
+      notifySuccess('Mentor unblocked.');
+    } catch (err: any) {
+      notifyError('Failed to unblock: ' + (err?.message || err));
     }
   };
 
@@ -222,16 +317,6 @@ export const MentorsTab: React.FC = () => {
       notifyError('Failed to clear chat: ' + (err?.message || err));
     }
   };
-
-
-
-
-
-
-
-  // Bookings Filter Pill: "all" | "pending" | "confirmed" | "unassigned"
-
-
 
   const [bookingFilter, setBookingFilter] = useState<'all' | 'pending' | 'confirmed' | 'expired' | 'unassigned'>('all');
 
@@ -1604,12 +1689,12 @@ export const MentorsTab: React.FC = () => {
           <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-base font-black text-slate-900">🌐 Senior Global Chat Control (Admin)</h3>
-                <p className="text-xs text-slate-500">All mentor community messages are stored permanently in RTDB. Only Admin can pause, pin notices, delete, or clear.</p>
+                <h3 className="text-base font-black text-slate-900">🌐 Senior Global Chat Control Center (Admin)</h3>
+                <p className="text-xs text-slate-500">Full Student-Connect-style controls: Master Pause, Slow Mode, Pinned Notices, Topic Tags, Pin/Delete, & Mentor Restrictions.</p>
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleSaveGlobalControls(!globalChatPaused, globalChatPauseReason, globalChatPinnedNotice)}
+                  onClick={() => handleSaveGlobalControls(!globalChatPaused, globalChatPauseReason, globalChatPinnedNotice, globalChatSlowMode)}
                   className={`px-4 py-2 rounded-xl text-xs font-black text-white shadow-sm transition ${globalChatPaused ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}`}
                 >
                   {globalChatPaused ? '▶️ Resume Global Chat' : '⏸️ Pause Global Chat'}
@@ -1623,29 +1708,43 @@ export const MentorsTab: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Pinned Notice (shown to all mentors)</label>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Pinned Notice</label>
                 <input
                   type="text"
                   value={globalChatPinnedNotice}
                   onChange={(e) => setGlobalChatPinnedNotice(e.target.value)}
-                  placeholder="e.g. Please respond to pending bookings within 2 hours."
+                  placeholder="e.g. Respond to pending bookings within 2 hrs"
                   className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Pause Reason (if paused)</label>
+                <input
+                  type="text"
+                  value={globalChatPauseReason}
+                  onChange={(e) => setGlobalChatPauseReason(e.target.value)}
+                  placeholder="e.g. Maintenance / Admin review"
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Slow Mode Cooldown</label>
                 <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={globalChatPauseReason}
-                    onChange={(e) => setGlobalChatPauseReason(e.target.value)}
-                    placeholder="e.g. Maintenance / Admin review"
-                    className="flex-1 px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  />
+                  <select
+                    value={globalChatSlowMode}
+                    onChange={(e) => setGlobalChatSlowMode(Number(e.target.value))}
+                    className="flex-1 px-3 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  >
+                    <option value={0}>Off (0s)</option>
+                    <option value={5}>5 seconds</option>
+                    <option value={15}>15 seconds</option>
+                    <option value={30}>30 seconds</option>
+                    <option value={60}>60 seconds</option>
+                  </select>
                   <button
-                    onClick={() => handleSaveGlobalControls(globalChatPaused, globalChatPauseReason, globalChatPinnedNotice)}
+                    onClick={() => handleSaveGlobalControls(globalChatPaused, globalChatPauseReason, globalChatPinnedNotice, globalChatSlowMode)}
                     className="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-black rounded-xl transition"
                   >
                     Save
@@ -1653,56 +1752,155 @@ export const MentorsTab: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Mentor Restriction / Block Bar */}
+            <div className="pt-3 border-t border-slate-100 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-black uppercase text-slate-600">🚫 Restrict Mentor:</span>
+                <select
+                  value={blockTargetEmail}
+                  onChange={(e) => setBlockTargetEmail(e.target.value)}
+                  className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold"
+                >
+                  <option value="">Select Mentor...</option>
+                  {mentors.filter(m => m.email).map(m => (
+                    <option key={m.email} value={m.email}>{m.name} ({m.email})</option>
+                  ))}
+                </select>
+                <select
+                  value={blockDurationMins}
+                  onChange={(e) => setBlockDurationMins(Number(e.target.value))}
+                  className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-semibold"
+                >
+                  <option value={15}>15 mins</option>
+                  <option value={60}>1 hour</option>
+                  <option value={1440}>24 hours</option>
+                  <option value={0}>Permanent</option>
+                </select>
+                <input
+                  type="text"
+                  value={blockReason}
+                  onChange={(e) => setBlockReason(e.target.value)}
+                  placeholder="Reason..."
+                  className="flex-1 min-w-[160px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl"
+                />
+                <button
+                  type="button"
+                  onClick={handleBlockMentorGlobalChat}
+                  className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black rounded-xl transition"
+                >
+                  Block
+                </button>
+              </div>
+              {Object.keys(globalBlocks).length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {Object.entries(globalBlocks).map(([bKey, bVal]: [string, any]) => (
+                    <span key={bKey} className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700">
+                      <span>🚫 {bVal.mentorEmail} ({bVal.isPermanent ? 'Permanent' : bVal.durationMinutes + 'm'})</span>
+                      <button type="button" onClick={() => handleUnblockMentorGlobalChat(bKey)} className="underline text-rose-900 hover:text-black">Unblock</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Live Permanent Messages Feed */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[520px]">
-            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <span className="text-xs font-black text-slate-800">Permanent Senior Mentor Chat History ({globalChatMessages.length})</span>
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[560px]">
+            <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {['All', 'General', 'Doubts', 'Physics', 'Chemistry', 'Maths', 'Counselling'].map(topic => (
+                  <button
+                    key={topic}
+                    type="button"
+                    onClick={() => setGlobalTopicFilter(topic)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${globalTopicFilter === topic ? 'bg-purple-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'}`}
+                  >
+                    {topic}
+                  </button>
+                ))}
+              </div>
               <span className={`px-2.5 py-1 rounded-full text-[10px] font-black ${globalChatPaused ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                {globalChatPaused ? 'PAUSED BY ADMIN' : 'LIVE'}
+                {globalChatPaused ? 'PAUSED' : `LIVE (${globalChatMessages.length})`}
               </span>
             </div>
+
             <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-50/40">
-              {globalChatMessages.length === 0 ? (
-                <div className="text-center py-16 text-xs text-slate-400 font-semibold">No Senior Global Chat messages yet.</div>
-              ) : (
-                globalChatMessages.map((msg) => (
-                  <div key={msg.messageId} className={`flex flex-col ${msg.isAdmin ? 'items-end' : 'items-start'}`}>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-[10px] font-black ${msg.isAdmin ? 'text-rose-600' : 'text-slate-700'}`}>
-                        {msg.senderName || 'Mentor'}
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        {msg.timestamp ? new Date(msg.timestamp).toLocaleString() : ''}
-                      </span>
-                      <button
-                        onClick={() => handleDeleteGlobalMessage(msg.messageId)}
-                        className="text-[10px] text-rose-500 hover:text-rose-700 font-bold"
-                        title="Delete message"
-                      >
-                        🗑️ Delete
-                      </button>
+              {globalChatMessages
+                .filter(m => globalTopicFilter === 'All' || (m.topicTag || 'General').toLowerCase() === globalTopicFilter.toLowerCase())
+                .map((msg) => {
+                  const sId = msg.senderId || '';
+                  const readCount = Object.keys(msg.readBy || {}).filter(k => k !== sId && msg.readBy?.[k]).length;
+                  const delivCount = Object.keys(msg.deliveredTo || {}).filter(k => k !== sId && msg.deliveredTo?.[k]).length;
+                  return (
+                    <div key={msg.messageId} className={`flex flex-col ${msg.isAdmin ? 'items-end' : 'items-start'}`}>
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        {msg.isPinned && <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-black">📌 PINNED</span>}
+                        {msg.topicTag && msg.topicTag !== 'General' && <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-bold">{msg.topicTag}</span>}
+                        <span className={`text-[10px] font-black ${msg.isAdmin ? 'text-rose-600' : 'text-slate-700'}`}>
+                          {msg.senderName || 'Mentor'}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {msg.timestamp ? new Date(msg.timestamp).toLocaleString() : ''}
+                        </span>
+                        <button type="button" onClick={() => setAdminGlobalReplyTo({ messageId: msg.messageId, senderName: msg.senderName || 'Mentor', preview: msg.message || '' })} className="text-[10px] text-purple-600 hover:underline font-bold">↩️ Reply</button>
+                        <button type="button" onClick={() => handleTogglePinGlobalMessage(msg.messageId, !!msg.isPinned)} className="text-[10px] text-amber-600 hover:underline font-bold">{msg.isPinned ? 'Unpin' : '📌 Pin'}</button>
+                        <button type="button" onClick={() => handleDeleteGlobalMessage(msg.messageId)} className="text-[10px] text-rose-500 hover:underline font-bold">🗑️ Delete</button>
+                      </div>
+                      <div className={`px-4 py-2.5 rounded-2xl text-sm max-w-xl ${msg.isAdmin ? 'bg-rose-600 text-white rounded-br-none' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'}`}>
+                        {msg.replyToMessageId && (
+                          <div className={`mb-1.5 px-2.5 py-1 rounded-lg text-[11px] border-l-2 ${msg.isAdmin ? 'bg-rose-700/60 border-rose-200 text-rose-100' : 'bg-slate-100 border-purple-500 text-slate-600'}`}>
+                            <strong className="block text-[10px]">{msg.replyToSenderName}</strong>
+                            <span className="line-clamp-1">{msg.replyToPreview}</span>
+                          </div>
+                        )}
+                        <span>{msg.message}</span>
+                        {msg.isAdmin && (
+                          <span className={`ml-1.5 text-[11px] font-bold ${readCount > 0 ? 'text-sky-200' : 'text-rose-200'}`}>
+                            {readCount > 0 || delivCount > 0 ? '✓✓' : '✓'}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className={`px-4 py-2.5 rounded-2xl text-sm max-w-xl ${msg.isAdmin ? 'bg-rose-600 text-white rounded-br-none' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'}`}>
-                      {msg.message}
-                    </div>
-                  </div>
-                ))
-              )}
+                  );
+                })}
             </div>
-            <form onSubmit={handleSendAdminGlobalMessage} className="p-4 bg-white border-t border-slate-200 flex gap-2">
-              <input
-                type="text"
-                value={adminGlobalMsgInput}
-                onChange={(e) => setAdminGlobalMsgInput(e.target.value)}
-                placeholder="Send an official Admin message to all Senior Mentors..."
-                className="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-600"
-              />
-              <button type="submit" className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-black rounded-xl transition">
-                Send as Admin
-              </button>
-            </form>
+
+            {globalTypingText && (
+              <div className="px-5 py-1.5 bg-purple-50 border-t border-purple-100 text-xs font-bold text-purple-700">
+                ✍️ {globalTypingText}
+              </div>
+            )}
+
+            <div className="p-4 bg-white border-t border-slate-200 space-y-2">
+              {adminGlobalReplyTo && (
+                <div className="px-3 py-1.5 bg-purple-50 border-l-4 border-purple-600 rounded-lg flex items-center justify-between text-xs">
+                  <span className="truncate">Replying to <strong>{adminGlobalReplyTo.senderName}</strong>: {adminGlobalReplyTo.preview}</span>
+                  <button type="button" onClick={() => setAdminGlobalReplyTo(null)} className="text-slate-500 hover:text-slate-800 font-bold ml-2">✕</button>
+                </div>
+              )}
+              <form onSubmit={handleSendAdminGlobalMessage} className="flex gap-2">
+                <select
+                  value={adminGlobalTopicTag}
+                  onChange={(e) => setAdminGlobalTopicTag(e.target.value)}
+                  className="px-3 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
+                >
+                  {['General', 'Doubts', 'Physics', 'Chemistry', 'Maths', 'Counselling'].map(t => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={adminGlobalMsgInput}
+                  onChange={(e) => setAdminGlobalMsgInput(e.target.value)}
+                  placeholder="Send an official Admin message to all Senior Mentors..."
+                  className="flex-1 px-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-600"
+                />
+                <button type="submit" className="px-5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white text-xs font-black rounded-xl transition">
+                  Send as Admin
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}
