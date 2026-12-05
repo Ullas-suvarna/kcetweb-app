@@ -150,6 +150,7 @@ export const MentorsTab: React.FC = () => {
   const [adminGlobalReplyTo, setAdminGlobalReplyTo] = useState<{ messageId: string; senderName: string; preview: string } | null>(null);
   const [globalTypingText, setGlobalTypingText] = useState<string>('');
   const [globalBlocks, setGlobalBlocks] = useState<Record<string, any>>({});
+  const [activeMentorsOnlineCount, setActiveMentorsOnlineCount] = useState<number>(0);
   const [blockTargetEmail, setBlockTargetEmail] = useState<string>('');
   const [blockDurationMins, setBlockDurationMins] = useState<number>(60);
   const [blockReason, setBlockReason] = useState<string>('Spam / Policy violation');
@@ -181,6 +182,13 @@ export const MentorsTab: React.FC = () => {
       setGlobalBlocks(snap.val() || {});
     });
 
+    const activeMentorsRef = ref(rtdb, 'oneToOneChats/senior_chat_global/activeMentors');
+    const unsubActiveMentors = onValue(activeMentorsRef, (snap) => {
+      const val = snap.val() || {};
+      const cnt = Object.keys(val).filter(k => val[k]?.online === true).length;
+      setActiveMentorsOnlineCount(cnt);
+    });
+
     const typingRef = ref(rtdb, 'oneToOneChats/senior_chat_global/typing');
     const unsubTyping = onValue(typingRef, (snap) => {
       const val = snap.val() || {};
@@ -201,6 +209,7 @@ export const MentorsTab: React.FC = () => {
       unsubMsgs();
       unsubCtrl();
       unsubBlocks();
+      unsubActiveMentors();
       unsubTyping();
     };
   }, []);
@@ -1821,7 +1830,7 @@ export const MentorsTab: React.FC = () => {
                 ))}
               </div>
               <span className={`px-2.5 py-1 rounded-full text-[10px] font-black ${globalChatPaused ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                {globalChatPaused ? 'PAUSED' : `LIVE (${globalChatMessages.length})`}
+                {globalChatPaused ? 'PAUSED' : `LIVE • ${activeMentorsOnlineCount} ${activeMentorsOnlineCount === 1 ? 'mentor' : 'mentors'} online`}
               </span>
             </div>
 
