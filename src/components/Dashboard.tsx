@@ -32,6 +32,7 @@ import { EmailDeliveryTab } from './modules/EmailDeliveryTab';
 import { AdminEmailNotificationsTab } from './modules/AdminEmailNotificationsTab';
 import { MaintenanceTab } from './modules/MaintenanceTab';
 import { StudentConnectTab } from './modules/StudentConnectTab';
+import { AttackControlTab } from './modules/AttackControlTab';
 
 import { StudentBranchExplorer } from './student/StudentBranchExplorer';
 import { SystemControlStrip } from './common/SystemControlStrip';
@@ -140,6 +141,7 @@ export const Dashboard: React.FC = () => {
         {activeTab === 'admin-email-notifications' && <AdminEmailNotificationsTab />}
         {activeTab === 'maintenance' && <MaintenanceTab />}
         {activeTab === 'student-connect' && <StudentConnectTab />}
+        {activeTab === 'attack-control' && <AttackControlTab />}
 
         {activeTab === 'student-view' && (
           isMaintenanceActive ? (

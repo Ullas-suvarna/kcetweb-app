@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { useAdminData } from '../../context/AdminDataContext';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { isControlEffectivelyPaused } from '../../utils/studentConnectUtils';
+import { isOngoingAttackStatus } from '../../services/attackControlService';
 
 export interface TabItem {
   id: string;
@@ -39,8 +40,11 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
     isMaintenanceActive,
     studentConnectControl,
     studentConnectMessages,
-    studentConnectNowMs
+    studentConnectNowMs,
+    attackChallenges
   } = useAdminData();
+
+  const liveAttackCount = attackChallenges.filter(c => isOngoingAttackStatus(c.status)).length;
 
   const isStudentConnectPaused = isControlEffectivelyPaused(studentConnectControl, studentConnectNowMs);
 
@@ -144,6 +148,12 @@ export const TabBar: React.FC<TabBarProps> = ({ activeTab, onSelectTab }) => {
         ? `PAUSED • ${studentConnectMessages.length}`
         : `${studentConnectMessages.length}`,
       isAlertRed: isStudentConnectPaused
+    },
+    {
+      id: 'attack-control',
+      name: '⚔️ Attack Control',
+      badge: liveAttackCount > 0 ? `${liveAttackCount} LIVE` : `${attackChallenges.length}`,
+      isAlertRed: liveAttackCount > 0
     },
     {
       id: 'student-view',

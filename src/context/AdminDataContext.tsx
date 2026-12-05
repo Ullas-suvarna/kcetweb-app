@@ -30,8 +30,21 @@ import {
   CutoffRoundDocument,
   CollegeRecommendationControlConfig,
   BranchExplorerCollegeEntry,
-  BranchExplorerControlConfig
+  BranchExplorerControlConfig,
+  AttackChallengeSettings,
+  AttackChallenge,
+  AttackQuestionSet,
+  StudentAttackQuestionSet,
+  AttackChallengeResult,
+  AttackXpTransaction,
+  AttackChallengeWarning,
+  AttackChallengeEvent,
+  AttackAuditLog
 } from '../types';
+import {
+  DEFAULT_ATTACK_SETTINGS,
+  rtdbAttackPath
+} from '../services/attackControlService';
 import {
   INITIAL_QUESTIONS,
   INITIAL_TEST_SERIES,
@@ -262,6 +275,16 @@ interface AdminDataContextType {
   saveBranchExplorerEntry: (entry: BranchExplorerCollegeEntry) => Promise<boolean>;
   deleteBranchExplorerEntry: (id: string) => Promise<boolean>;
   saveBranchExplorerControl: (config: BranchExplorerControlConfig) => Promise<boolean>;
+  // ⚔️ Attack Control System (RTDB oneToOneChats/attack_system/*)
+  attackSettings: AttackChallengeSettings;
+  attackChallenges: AttackChallenge[];
+  attackQuestionSets: AttackQuestionSet[];
+  studentAttackSets: StudentAttackQuestionSet[];
+  attackResults: AttackChallengeResult[];
+  attackXpTransactions: AttackXpTransaction[];
+  attackWarnings: AttackChallengeWarning[];
+  attackEvents: AttackChallengeEvent[];
+  attackAuditLogs: AttackAuditLog[];
 }
 const AdminDataContext = createContext<AdminDataContextType | undefined>(undefined);
 export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -376,6 +399,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [challenges, setChallenges] = useState<OneVsOneChallenge[]>([]);
   const [questionSets, setQuestionSets] = useState<ChallengeQuestionSet[]>(INITIAL_QUESTION_SETS);
   const [challengeSettings, setChallengeSettings] = useState<ChallengeSettings>(INITIAL_CHALLENGE_SETTINGS);
+  // ⚔️ Attack Control System State
+  const [attackSettings, setAttackSettings] = useState<AttackChallengeSettings>(DEFAULT_ATTACK_SETTINGS);
+  const [attackChallenges, setAttackChallenges] = useState<AttackChallenge[]>([]);
+  const [attackQuestionSets, setAttackQuestionSets] = useState<AttackQuestionSet[]>([]);
+  const [studentAttackSets, setStudentAttackSets] = useState<StudentAttackQuestionSet[]>([]);
+  const [attackResults, setAttackResults] = useState<AttackChallengeResult[]>([]);
+  const [attackXpTransactions, setAttackXpTransactions] = useState<AttackXpTransaction[]>([]);
+  const [attackWarnings, setAttackWarnings] = useState<AttackChallengeWarning[]>([]);
+  const [attackEvents, setAttackEvents] = useState<AttackChallengeEvent[]>([]);
+  const [attackAuditLogs, setAttackAuditLogs] = useState<AttackAuditLog[]>([]);
   const [deletedStudents, setDeletedStudents] = useState<DeletedStudent[]>([]);
   // Pending admin overrides — keyed by student uid.
   // mergeAndEmit applies these so the UI never flickers back to stale data
@@ -1428,6 +1461,110 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }, () => {}));
       // Note: deleted_students is now handled inside the three-source student merge block (10c) above.
+      // 17. Attack Control System (RTDB oneToOneChats/attack_system/*)
+      try {
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('settings')), (snap) => {
+          if (snap.exists() && snap.val()) {
+            setAttackSettings({ ...DEFAULT_ATTACK_SETTINGS, ...(snap.val() as Partial<AttackChallengeSettings>) });
+          } else {
+            setAttackSettings(DEFAULT_ATTACK_SETTINGS);
+          }
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('challenges')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackChallenges([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.entries(raw)
+            .filter(([, v]) => v && typeof v === 'object')
+            .map(([id, v]) => ({ ...v, challengeId: v.challengeId || id } as AttackChallenge))
+            .sort((a, b) => (b.createdAt || b.serverStartTimeMs || 0) - (a.createdAt || a.serverStartTimeMs || 0));
+          setAttackChallenges(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('questionSets')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackQuestionSets([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.entries(raw)
+            .filter(([, v]) => v && typeof v === 'object')
+            .map(([id, v]) => ({
+              ...v,
+              setId: v.setId || id,
+              questions: Array.isArray(v.questions) ? v.questions : Object.values(v.questions || {}),
+            } as AttackQuestionSet))
+            .sort((a, b) => (a.isBuiltIn === b.isBuiltIn ? (a.createdAtMs || 0) - (b.createdAtMs || 0) : a.isBuiltIn ? -1 : 1));
+          setAttackQuestionSets(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('studentQuestionSets')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setStudentAttackSets([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const collected: StudentAttackQuestionSet[] = [];
+          Object.entries(raw).forEach(([ownerKey, slots]) => {
+            if (!slots || typeof slots !== 'object') return;
+            Object.entries(slots).forEach(([slotKey, item]: [string, any]) => {
+              if (!item || typeof item !== 'object') return;
+              const slotNum = Number(item.slotNumber || slotKey.replace('slot_', '') || 1);
+              collected.push({
+                ...item,
+                ownerKey: item.ownerKey || ownerKey,
+                slotNumber: slotNum,
+                setId: item.setId || `${ownerKey}_slot_${slotNum}`,
+                questions: Array.isArray(item.questions) ? item.questions : Object.values(item.questions || {}),
+              } as StudentAttackQuestionSet);
+            });
+          });
+          collected.sort((a, b) => (b.submittedAtMs || b.updatedAtMs || 0) - (a.submittedAtMs || a.updatedAtMs || 0));
+          setStudentAttackSets(collected);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('results')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackResults([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.values(raw)
+            .filter((v) => v && typeof v === 'object')
+            .sort((a: any, b: any) => (b.completedAtMs || 0) - (a.completedAtMs || 0)) as AttackChallengeResult[];
+          setAttackResults(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('xpTransactions')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackXpTransactions([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.values(raw)
+            .filter((v) => v && typeof v === 'object')
+            .sort((a: any, b: any) => (b.processedAtMs || 0) - (a.processedAtMs || 0)) as AttackXpTransaction[];
+          setAttackXpTransactions(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('warnings')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackWarnings([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.values(raw)
+            .filter((v) => v && typeof v === 'object')
+            .sort((a: any, b: any) => (b.createdAtMs || 0) - (a.createdAtMs || 0)) as AttackChallengeWarning[];
+          setAttackWarnings(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('events')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackEvents([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.values(raw)
+            .filter((v) => v && typeof v === 'object')
+            .sort((a: any, b: any) => (b.createdAtMs || 0) - (a.createdAtMs || 0)) as AttackChallengeEvent[];
+          setAttackEvents(list);
+        }, () => {}));
+
+        unsubs.push(onValue(ref(rtdb, rtdbAttackPath('audit')), (snap) => {
+          if (!snap.exists() || !snap.val()) { setAttackAuditLogs([]); return; }
+          const raw = snap.val() as Record<string, any>;
+          const list = Object.values(raw)
+            .filter((v) => v && typeof v === 'object')
+            .sort((a: any, b: any) => (b.createdAtMs || 0) - (a.createdAtMs || 0)) as AttackAuditLog[];
+          setAttackAuditLogs(list);
+        }, () => {}));
+      } catch (err) {
+        console.warn('Attack Control RTDB listener error:', err);
+      }
+
       // 18. Realtime Database /user_premium (Instant socket listener ~50ms)
       try {
         const premiumRef = ref(rtdb, 'user_premium');
@@ -4873,7 +5010,17 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         branchExplorerControl,
         saveBranchExplorerEntry,
         deleteBranchExplorerEntry,
-        saveBranchExplorerControl
+        saveBranchExplorerControl,
+        // ⚔️ Attack Control System
+        attackSettings,
+        attackChallenges,
+        attackQuestionSets,
+        studentAttackSets,
+        attackResults,
+        attackXpTransactions,
+        attackWarnings,
+        attackEvents,
+        attackAuditLogs
       }}
     >
       {children}

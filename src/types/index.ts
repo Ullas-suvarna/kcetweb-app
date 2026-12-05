@@ -1324,6 +1324,238 @@ export interface BranchExplorerControlConfig {
   updatedAtMillis: number;
 }
 
+// ⚔️ ATTACK CONTROL SYSTEM TYPES (RTDB oneToOneChats/attack_system/* + Firestore mirrors)
+export type AttackBackgroundPolicy = 'RESUME_WITH_WARNING' | 'PAUSE_REQUIRE_ACK' | 'AUTO_DISQUALIFY';
+
+export type AttackStatus =
+  | 'ACTIVE'
+  | 'PAUSED'
+  | 'DEFENDED'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'TERMINATED'
+  | 'DISQUALIFIED'
+  | 'EXPIRED';
+
+export type StudentAttackSetStatus = 'DRAFT' | 'PENDING_VERIFICATION' | 'VERIFIED' | 'REJECTED';
+
+export interface AttackChallengeSettings {
+  enabled: boolean;
+  emergencyStopActive: boolean;
+  cameraMonitoringEnabled: boolean;
+  xpTransferEnabled: boolean;
+  preventNegativeXp: boolean;
+  allowFullXpTransfer: boolean;
+  allowLiveViewing: boolean;
+  allowSpectatorCamera: boolean;
+  allowRecordingOnAdminRequest: boolean;
+  requireFirestoreBankOnly: boolean;
+  durationMinutes: number;
+  requiredPassPercent: number;
+  xpTransferPercent: number;
+  maxXpTransferCap: number;
+  minimumTargetXp: number;
+  defenderPassBonusXp: number;
+  attackCooldownMinutes: number;
+  dailyAttackLimitPerStudent: number;
+  attackerStakeXp: number;
+  physicsCount: number;
+  chemistryCount: number;
+  mathematicsCount: number;
+  biologyCount: number;
+  totalQuestions: number;
+  selectedQuestionSetId: string;
+  fallbackToSet1IfShort: boolean;
+  backgroundPolicy: AttackBackgroundPolicy;
+  maxWarningsBeforeDisqualify: number;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface AttackChallenge {
+  challengeId: string;
+  attackerUid: string;
+  attackerName: string;
+  attackerEmail: string;
+  attackerPhoto: string;
+  attackerRank: number;
+  attackerXp: number;
+  defenderUid: string;
+  defenderName: string;
+  defenderEmail: string;
+  defenderPhoto: string;
+  defenderRank: number;
+  defenderXp: number;
+  status: AttackStatus | string;
+  totalQuestions: number;
+  durationMinutes: number;
+  requiredPassPercent: number;
+  xpTransferPercent: number;
+  xpTransferEnabled: boolean;
+  defenderPassBonusXp: number;
+  attackerStakeXp: number;
+  physicsCount: number;
+  chemistryCount: number;
+  mathematicsCount: number;
+  biologyCount: number;
+  serverStartTimeMs: number;
+  deadlineTimeMs: number;
+  paused: boolean;
+  pausedAtMs: number;
+  totalPausedMs: number;
+  pauseReason: string;
+  resumedAtMs: number;
+  enteredExamAtMs: number;
+  cameraStartedAtMs: number;
+  submittedAtMs: number;
+  completedAtMs: number;
+  createdAt: number;
+  answeredCount: number;
+  verifiedScore: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  accuracyPercent: number;
+  passed: boolean;
+  xpTransferred: number;
+  xpTransactionProcessed: boolean;
+  submitted: boolean;
+  cameraRequired: boolean;
+  cameraEnabledForSession: boolean;
+  cameraStatus: string;
+  examVisibilityStatus: string;
+  networkStatus: string;
+  warningCount: number;
+  lastWarningMessage: string;
+  lastHeartbeatAtMs: number;
+  terminationReason: string;
+  disqualificationReason: string;
+  cancellationReason: string;
+  resetCount: number;
+  questionSourceSetId: string;
+  questionSourceSetTitle: string;
+  isDefenderCustomSet: boolean;
+}
+
+export interface AttackLiveCameraFrame {
+  challengeId: string;
+  studentUid: string;
+  frameBase64: string;
+  cameraStatus: string;
+  networkStatus: string;
+  visibilityStatus: string;
+  updatedAtMs: number;
+}
+
+export interface AttackQuestionItem {
+  id: number;
+  subject: SubjectType;
+  questionText: string;
+  imageUrl: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctOption: CorrectOption;
+  explanation: string;
+  testSetId: string;
+  isPremium: boolean;
+}
+
+export interface AttackQuestionSet {
+  setId: string;
+  title: string;
+  description: string;
+  isBuiltIn: boolean;
+  isActive: boolean;
+  questions: AttackQuestionItem[];
+  createdAtMs: number;
+  updatedAtMs: number;
+  createdBy: string;
+}
+
+export interface StudentAttackQuestionSet {
+  setId: string;
+  ownerKey: string;
+  slotNumber: number;
+  studentUid: string;
+  studentName: string;
+  studentEmail: string;
+  title: string;
+  questions: AttackQuestionItem[];
+  status: StudentAttackSetStatus;
+  isEnabled: boolean;
+  rejectionReason: string;
+  adminNote: string;
+  submittedAtMs: number;
+  reviewedAtMs: number;
+  reviewedBy: string;
+  updatedAtMs: number;
+}
+
+export interface AttackXpTransaction {
+  transactionId: string;
+  challengeId: string;
+  fromUid: string;
+  toUid: string;
+  amount: number;
+  type: string;
+  reason: string;
+  processedAtMs: number;
+}
+
+export interface AttackChallengeWarning {
+  warningId: string;
+  challengeId: string;
+  studentUid: string;
+  issuedBy: string;
+  reason: string;
+  warningNumber: number;
+  createdAtMs: number;
+}
+
+export interface AttackChallengeEvent {
+  eventId: string;
+  challengeId: string;
+  studentUid: string;
+  eventType: string;
+  description: string;
+  severity: 'INFO' | 'WARN' | 'CRITICAL' | string;
+  createdAtMs: number;
+}
+
+export interface AttackChallengeResult {
+  challengeId: string;
+  attackerUid: string;
+  attackerName: string;
+  defenderUid: string;
+  defenderName: string;
+  outcome: string;
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  accuracyPercent: number;
+  passed: boolean;
+  xpTransferred: number;
+  bonusXpAwarded: number;
+  durationUsedSec: number;
+  reason: string;
+  completedAtMs: number;
+}
+
+export interface AttackAuditLog {
+  logId: string;
+  challengeId: string;
+  action: string;
+  actorUid: string;
+  actorEmail: string;
+  targetUid: string;
+  reason: string;
+  createdAtMs: number;
+}
+
 
 
 
