@@ -1809,7 +1809,7 @@ export const MentorsTab: React.FC = () => {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-[560px]">
             <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                {['All', 'General', 'Doubts', 'Physics', 'Chemistry', 'Maths', 'Counselling'].map(topic => (
+                {['All', 'General', 'Student Queries', 'Booking & Slots', 'Counselling Tips', 'Rank Strategy', 'Announcements'].map(topic => (
                   <button
                     key={topic}
                     type="button"
@@ -1885,7 +1885,7 @@ export const MentorsTab: React.FC = () => {
                   onChange={(e) => setAdminGlobalTopicTag(e.target.value)}
                   className="px-3 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl"
                 >
-                  {['General', 'Doubts', 'Physics', 'Chemistry', 'Maths', 'Counselling'].map(t => (
+                  {['General', 'Student Queries', 'Booking & Slots', 'Counselling Tips', 'Rank Strategy', 'Announcements'].map(t => (
                     <option key={t} value={t}>{t}</option>
                   ))}
                 </select>
