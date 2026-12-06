@@ -117,15 +117,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 
 
 
-          <div className="w-8 h-8 rounded-lg bg-[#4F46E5] flex items-center justify-center font-black text-amber-300 shadow">
-
-
-
-            ⚡
-
-
-
-          </div>
+          <img src="/logo.jpg" alt="KCET Gen Z" className="w-9 h-9 rounded-xl object-cover shadow border border-indigo-400/30 shrink-0" />
 
 
 

@@ -79,18 +79,11 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onSuccess }) => {
 
           {/* Logo & Brand Title */}
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 p-0.5 shadow-xl shadow-blue-500/20 shrink-0">
-              <div className="w-full h-full bg-[#0B0F19] rounded-[14px] flex items-center justify-center">
-                <svg className="w-8 h-8 sm:w-9 sm:h-9" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <polygon points="50,18 88,34 50,50 12,34" stroke="#38BDF8" strokeWidth="4" fill="#0B132B" />
-                  <path d="M28,42 L28,60 C28,68 72,68 72,60 L72,42" stroke="#818CF8" strokeWidth="3.5" fill="none" />
-                  <path d="M84,36 L88,54 L85,62" stroke="#E879F9" strokeWidth="3" strokeLinecap="round" />
-                  <text x="50" y="66" textAnchor="middle" fill="#38BDF8" fontSize="20" fontWeight="900" fontFamily="sans-serif">
-                    KG
-                  </text>
-                </svg>
-              </div>
-            </div>
+            <img
+              src="/logo.jpg"
+              alt="KCET Gen Z"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl object-cover shadow-xl shadow-blue-500/20 border border-blue-400/30 shrink-0"
+            />
 
             <div>
               <div className="flex items-center gap-2">
