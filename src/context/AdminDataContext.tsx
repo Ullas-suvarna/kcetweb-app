@@ -3047,6 +3047,42 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
   // 7. Announcements & Notifications — Dual-Write Pipeline
+  const SEND_NOTIFICATION_API_URL = 'https://kcet-password-reset.vercel.app/api/admin/send-notification';
+
+  const dispatchFcmNotification = async (notifPayload: Notification) => {
+    try {
+      const user = auth.currentUser;
+      if (!user) {
+        console.warn('[FCM] Skipping push dispatch: no signed-in admin user.');
+        return;
+      }
+      const idToken = await user.getIdToken(true);
+      const res = await fetch(SEND_NOTIFICATION_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({
+          notifId: notifPayload.id,
+          title: notifPayload.title,
+          message: notifPayload.message,
+          type: notifPayload.type,
+          actionType: notifPayload.actionType || 'NONE',
+          targetUserId: notifPayload.targetUserId || 'ALL',
+          targetUserEmail: notifPayload.targetUserEmail || '',
+          createdAtMillis: notifPayload.createdAtMillis
+        })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        console.warn(`[FCM] Push endpoint returned ${res.status}:`, errBody);
+      }
+    } catch (fcmErr) {
+      console.warn('[FCM] Failed to call send-notification endpoint:', fcmErr);
+    }
+  };
+
   const sendBroadcast = async (notif: Partial<Notification>, makeBanner = false) => {
     const createdAtMillis = Date.now();
 
@@ -3110,6 +3146,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } catch (e) {
         console.warn('Saved announcement notification locally', e);
       }
+      await dispatchFcmNotification(newNotif);
 
     } else {
       // ── SINGLE-WRITE: Direct push notification (targeted or global) ──
@@ -3168,6 +3205,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } catch (e) {
         console.warn('Saved notification locally', e);
       }
+      await dispatchFcmNotification(newNotif);
     }
   };
   const deleteAnnouncement = async (id: string) => {
