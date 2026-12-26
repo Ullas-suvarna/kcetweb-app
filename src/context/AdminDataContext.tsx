@@ -203,6 +203,7 @@ interface AdminDataContextType {
   requestConfirm: (options: { title?: string; message: string; itemName?: string; confirmText?: string; cancelText?: string; isDestructive?: boolean; }) => Promise<boolean>;
   approveReceipt: (receipt: PaymentReceipt) => Promise<void>;
   rejectReceipt: (receiptId: string, reason: string) => Promise<void>;
+  deleteReceipt: (receiptId: string) => Promise<void>;
   saveCollege: (c: College) => Promise<void>;
   deleteCollege: (id: string) => Promise<void>;
   saveCutoff: (cutoff: BranchCutoff) => Promise<void>;
@@ -3972,6 +3973,40 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       console.warn('Rejected receipt locally', e);
     }
   };
+  const deleteReceipt = async (receiptId: string) => {
+    const cleanId = (receiptId || '').trim();
+    if (!cleanId) {
+      notifyError('Invalid receipt ID.');
+      return;
+    }
+
+    try {
+      const deletedIds = new Set<string>([cleanId]);
+      const deleteTasks: Promise<void>[] = [
+        deleteDoc(doc(db, 'payment_receipts', cleanId))
+      ];
+
+      // Also delete any matching records stored under a random Firestore doc ID
+      const matchingSnap = await getDocs(
+        query(collection(db, 'payment_receipts'), where('receiptId', '==', cleanId))
+      );
+      matchingSnap.forEach((docSnap) => {
+        if (!deletedIds.has(docSnap.id)) {
+          deletedIds.add(docSnap.id);
+          deleteTasks.push(deleteDoc(doc(db, 'payment_receipts', docSnap.id)));
+        }
+      });
+
+      await Promise.all(deleteTasks);
+
+      setReceipts(prev => prev.filter(r => r.receiptId !== cleanId && !deletedIds.has(r.receiptId)));
+      notifySuccess(`Receipt #${cleanId} permanently deleted.`, 'Receipt Deleted');
+    } catch (e: any) {
+      console.error('Failed to delete receipt:', e);
+      notifyError(e?.message || 'Failed to delete payment receipt from Firebase.', 'Delete Failed');
+      throw e;
+    }
+  };
   // 11. Colleges & Cutoffs (1:1 parity with Android FirebaseService.saveCollege/deleteCollege/saveBranchCutoff)
   const saveCollege = async (c: College) => {
     const id = (c.id || '').trim() || `col_${Date.now()}`;
@@ -4937,6 +4972,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         deleteHelpline,
         approveReceipt,
         rejectReceipt,
+        deleteReceipt,
         saveCollege,
         deleteCollege,
         saveCutoff,

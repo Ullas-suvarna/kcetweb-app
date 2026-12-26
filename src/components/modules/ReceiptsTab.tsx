@@ -34,9 +34,8 @@ import {
   ZoomIn,
 
 
-  ShieldCheck
-
-
+  ShieldCheck,
+  Trash2
 } from 'lucide-react';
 
 
@@ -55,7 +54,7 @@ import { PaymentReceipt, ReceiptStatus } from '../../types';
 export const ReceiptsTab: React.FC = () => {
 
 
-  const { receipts, approveReceipt, rejectReceipt, notifySuccess, notifyError, notifyWarning, notifyInfo } = useAdminData();
+  const { receipts, approveReceipt, rejectReceipt, deleteReceipt, notifyWarning } = useAdminData();
 
 
 
@@ -86,6 +85,10 @@ export const ReceiptsTab: React.FC = () => {
 
 
   const [rejectReason, setRejectReason] = useState('');
+
+  // Delete confirmation dialog
+  const [deletingReceipt, setDeletingReceipt] = useState<PaymentReceipt | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
 
 
@@ -181,6 +184,23 @@ export const ReceiptsTab: React.FC = () => {
     if (previewReceipt) setPreviewReceipt(null);
 
 
+  };
+
+
+  const handleDeleteConfirm = async () => {
+    if (!deletingReceipt || isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await deleteReceipt(deletingReceipt.receiptId);
+      if (previewReceipt && previewReceipt.receiptId === deletingReceipt.receiptId) {
+        setPreviewReceipt(null);
+      }
+      setDeletingReceipt(null);
+    } catch {
+      // Error toast is shown by deleteReceipt
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
 
@@ -550,7 +570,7 @@ export const ReceiptsTab: React.FC = () => {
             {/* Actions */}
 
 
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
 
 
               <span className="text-[10px] text-slate-500">
@@ -565,7 +585,7 @@ export const ReceiptsTab: React.FC = () => {
 
 
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
 
 
                 {r.status === 'UNDER_VERIFICATION' && (
@@ -647,6 +667,15 @@ export const ReceiptsTab: React.FC = () => {
 
 
                 )}
+
+                <button
+                  onClick={() => setDeletingReceipt(r)}
+                  className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-sm font-bold border border-red-200 flex items-center gap-1 transition-colors"
+                  title="Delete Receipt Permanently"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Receipt Permanently
+                </button>
 
 
               </div>
@@ -1018,6 +1047,55 @@ export const ReceiptsTab: React.FC = () => {
         </div>
 
 
+      )}
+
+      {/* Delete Receipt Permanently Confirmation Dialog */}
+      {deletingReceipt && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-card max-w-md w-full p-6 shadow-2xl animate-fadeIn">
+            <h3 className="font-bold text-base text-red-700 mb-2 flex items-center gap-2">
+              <Trash2 className="w-5 h-5" />
+              Delete Receipt Permanently?
+            </h3>
+            <p className="text-sm text-slate-600 mb-3">
+              You are about to permanently remove this payment receipt from Firebase. This action cannot be undone.
+            </p>
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-slate-700 space-y-1 mb-5">
+              <div>
+                <span className="text-slate-500">Receipt ID:</span>{' '}
+                <strong className="font-mono">#{deletingReceipt.receiptId}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Student:</span>{' '}
+                <strong>{deletingReceipt.userName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500">Email:</span>{' '}
+                <span>{deletingReceipt.userEmail}</span>
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 mb-4">
+              Note: Deleting this receipt will not change the student's existing Premium status or log them out.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setDeletingReceipt(null)}
+                disabled={isDeleting}
+                className="px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteConfirm}
+                disabled={isDeleting}
+                className="px-5 py-2 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl shadow disabled:opacity-60 disabled:cursor-not-allowed flex items-center gap-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+                {isDeleting ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
 
