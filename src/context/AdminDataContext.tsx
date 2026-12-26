@@ -3463,10 +3463,10 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const safeUidKey     = toSafeKey(effectiveUid);
     const safeEmailKey   = toSafeEmailKey(effectiveEmail);
 
-    // 1. Optimistic Local State Update (marks student as force logged out so UI and app are in sync)
+    // 1. Optimistic Local State Update (keeps active session alive while updating premium status in real time)
     setStudents(prev => prev.map(s => {
       if (s.uid === effectiveUid || (effectiveEmail && s.email?.toLowerCase() === effectiveEmail)) {
-        return { ...s, isPremium: newStatus, isForceLoggedOut: true, lastUpdatedMillis: now };
+        return { ...s, isPremium: newStatus, isForceLoggedOut: false, lastUpdatedMillis: now };
       }
       return s;
     }));
@@ -3480,18 +3480,17 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
     }
 
-    // 1. Prepare Update Data (Sets isForceLoggedOut to true to force student to log back in with new status)
+    // 1. Prepare Update Data (keeps student's active session intact while updating premium status)
     const updatePayload = {
       isPremium: Boolean(newStatus),
       premium: Boolean(newStatus),
       plan: newStatus ? 'PREMIUM' : 'FREE',
       accountType: newStatus ? 'PREMIUM' : 'FREE',
-      isForceLoggedOut: true,
-      forceLogout: true,
+      isForceLoggedOut: false,
+      forceLogout: false,
       status: "ACTIVE", // Ensures account is ACTIVE and not BLOCKED
       accountStatus: "ACTIVE",
-      sessionValid: false,
-      lastForceLogoutTime: now,
+      sessionValid: true,
       lastUpdatedMillis: now
     };
 
@@ -3501,7 +3500,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       studentId: sid,
       isPremium: Boolean(newStatus),
       premium: Boolean(newStatus),
-      isForceLoggedOut: true,
+      isForceLoggedOut: false,
       status: "ACTIVE",
       lastUpdatedMillis: now
     };
@@ -3523,10 +3522,10 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       keysToUpdate.add(toSafeKey(sid.replace(/-/g, '')).toLowerCase());
     }
 
-    // Status node payload for RTDB — triggers immediate logout in MainViewModel
+    // Status node payload for RTDB — updates premium status in real time without logging student out
     const statusData = {
-      isForceLoggedOut: true,
-      forceLogout: true,
+      isForceLoggedOut: false,
+      forceLogout: false,
       isBlocked: false,
       blocked: false,
       status: "ACTIVE",
@@ -3535,17 +3534,16 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       lastUpdatedMillis: now
     };
 
-    // 2. Realtime Database (RTDB) The Instant Signal & Force Logout (< 50ms)
+    // 2. Realtime Database (RTDB) Instant Real-Time Premium Sync (< 50ms)
     const rtdbWrites: Promise<any>[] = [];
     try {
       for (const k of keysToUpdate) {
         // Update Premium Node
         rtdbWrites.push(rtdbSet(ref(rtdb, 'user_premium/' + k), Boolean(newStatus)));
         rtdbWrites.push(rtdbSet(ref(rtdb, 'users/' + k + '/isPremium'), Boolean(newStatus)));
-        rtdbWrites.push(rtdbSet(ref(rtdb, 'users/' + k + '/isForceLoggedOut'), true));
-        // Update Status Node (Triggers instant logout on phone)
+        rtdbWrites.push(rtdbSet(ref(rtdb, 'users/' + k + '/isForceLoggedOut'), false));
+        // Update Status Node (keeps student signed in)
         rtdbWrites.push(rtdbSet(ref(rtdb, 'user_status/' + k), statusData));
-        rtdbWrites.push(rtdbSet(ref(rtdb, 'user_sessions/' + k), null));
       }
     } catch (rtdbErr) {
       console.warn('RTDB user_premium and user_status update notice:', rtdbErr);
