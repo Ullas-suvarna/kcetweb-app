@@ -620,6 +620,10 @@ export const MentorsTab: React.FC = () => {
 
 
 
+      actionType: 'NAV_SENIOR_CHAT',
+
+
+
       targetUserId: booking.userId,
 
 
@@ -724,6 +728,10 @@ export const MentorsTab: React.FC = () => {
 
 
 
+      actionType: 'NAV_SENIOR_CHAT',
+
+
+
       targetUserId: booking.userId,
 
 
@@ -820,6 +828,10 @@ export const MentorsTab: React.FC = () => {
 
 
 
+      actionType: 'NAV_SENIOR_CHAT',
+
+
+
       targetUserId: booking.userId,
 
 
@@ -909,6 +921,10 @@ export const MentorsTab: React.FC = () => {
 
 
       type: 'BOOKING',
+
+
+
+      actionType: 'NAV_SENIOR_CHAT',
 
 
 

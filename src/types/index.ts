@@ -367,6 +367,7 @@ export type ActionRoute =
 
 
   | 'NAV_PROFILE' 
+  | 'NAV_SENIOR_CHAT'
 
 
   | 'NONE';

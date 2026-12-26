@@ -13,6 +13,7 @@ import {
   rtdbUpdate,
   rtdbRemove,
 } from './firebase';
+import { dispatchFcmNotification } from './fcmDispatch';
 import {
   AttackAuditLog,
   AttackChallenge,
@@ -141,6 +142,7 @@ async function writeChallengeEvent(params: {
 
 async function sendAttackNotification(params: {
   targetUid: string;
+  targetEmail?: string;
   notifId: string;
   title: string;
   message: string;
@@ -148,6 +150,7 @@ async function sendAttackNotification(params: {
   challengeId?: string;
 }): Promise<void> {
   if (!params.targetUid) return;
+  if (params.targetUid.trim().toUpperCase() === 'ADMIN') return;
   const now = Date.now();
   const safeUid = safeRtdbKey(params.targetUid);
   const payload = {
@@ -158,10 +161,13 @@ async function sendAttackNotification(params: {
     actionType: params.actionType,
     challengeId: params.challengeId || '',
     targetUid: params.targetUid,
+    targetUserId: params.targetUid,
+    targetUserEmail: params.targetEmail || '',
     userId: params.targetUid,
     read: false,
     timestamp: now,
     createdAtMs: now,
+    createdAtMillis: now,
   };
 
   try {
@@ -171,6 +177,16 @@ async function sendAttackNotification(params: {
     console.warn('RTDB notification write failed:', err);
   }
   await mirrorFirestoreSet('notifications', params.notifId, payload, true);
+  await dispatchFcmNotification({
+    id: params.notifId,
+    title: params.title,
+    message: params.message,
+    type: params.actionType,
+    actionType: params.actionType,
+    targetUserId: params.targetUid,
+    targetUserEmail: params.targetEmail || '',
+    createdAtMillis: now,
+  });
 }
 
 async function readUserXp(uid: string): Promise<number> {
@@ -349,6 +365,7 @@ export async function pauseAttackChallenge(ch: AttackChallenge, reason = 'Paused
   });
   await sendAttackNotification({
     targetUid: ch.attackerUid,
+    targetEmail: ch.attackerEmail,
     notifId: `notif_atk_pause_${ch.challengeId}_${now}`,
     title: '⏸️ Attack Paused by Admin',
     message: reason,
@@ -387,6 +404,7 @@ export async function resumeAttackChallenge(ch: AttackChallenge): Promise<void> 
   });
   await sendAttackNotification({
     targetUid: ch.attackerUid,
+    targetEmail: ch.attackerEmail,
     notifId: `notif_atk_resume_${ch.challengeId}_${now}`,
     title: '▶️ Attack Resumed by Admin',
     message: 'Your attack session has been resumed.',
@@ -494,6 +512,7 @@ async function finalizeByAdmin(params: {
 
   await sendAttackNotification({
     targetUid: ch.attackerUid,
+    targetEmail: ch.attackerEmail,
     notifId: `notif_atk_res_att_${ch.challengeId}_${now}`,
     title,
     message: reason,
@@ -502,6 +521,7 @@ async function finalizeByAdmin(params: {
   });
   await sendAttackNotification({
     targetUid: ch.defenderUid,
+    targetEmail: ch.defenderEmail,
     notifId: `notif_atk_res_def_${ch.challengeId}_${now}`,
     title,
     message: reason,
@@ -607,6 +627,7 @@ export async function resetAttackChallenge(ch: AttackChallenge, reason = 'Reset 
   });
   await sendAttackNotification({
     targetUid: ch.attackerUid,
+    targetEmail: ch.attackerEmail,
     notifId: `notif_atk_reset_${ch.challengeId}_${now}`,
     title: '🔄 Attack Session Reset by Admin',
     message: reason,
@@ -680,6 +701,7 @@ export async function warnAttackChallenge(ch: AttackChallenge, reason: string): 
   });
   await sendAttackNotification({
     targetUid: ch.attackerUid,
+    targetEmail: ch.attackerEmail,
     notifId: `notif_atk_warn_${ch.challengeId}_${now}`,
     title: `⚠️ Official Proctoring Warning #${newWarnCount}`,
     message: reason,
@@ -815,6 +837,7 @@ export async function verifyStudentAttackSet(setObj: StudentAttackQuestionSet, a
   });
   await sendAttackNotification({
     targetUid: setObj.studentUid,
+    targetEmail: setObj.studentEmail,
     notifId: `notif_defset_ok_${setObj.setId}_${now}`,
     title: '✅ Defense Question Set Verified',
     message: `Your attack defense set "${setObj.title}" has been verified by Admin.`,
@@ -849,6 +872,7 @@ export async function rejectStudentAttackSet(setObj: StudentAttackQuestionSet, r
   });
   await sendAttackNotification({
     targetUid: setObj.studentUid,
+    targetEmail: setObj.studentEmail,
     notifId: `notif_defset_rej_${setObj.setId}_${now}`,
     title: '❌ Defense Question Set Rejected',
     message: reason.trim(),

@@ -45,6 +45,7 @@ import {
   DEFAULT_ATTACK_SETTINGS,
   rtdbAttackPath
 } from '../services/attackControlService';
+import { dispatchFcmNotification } from '../services/fcmDispatch';
 import {
   INITIAL_QUESTIONS,
   INITIAL_TEST_SERIES,
@@ -3047,42 +3048,6 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
   // 7. Announcements & Notifications — Dual-Write Pipeline
-  const SEND_NOTIFICATION_API_URL = 'https://kcet-password-reset.vercel.app/api/admin/send-notification';
-
-  const dispatchFcmNotification = async (notifPayload: Notification) => {
-    try {
-      const user = auth.currentUser;
-      if (!user) {
-        console.warn('[FCM] Skipping push dispatch: no signed-in admin user.');
-        return;
-      }
-      const idToken = await user.getIdToken(true);
-      const res = await fetch(SEND_NOTIFICATION_API_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`
-        },
-        body: JSON.stringify({
-          notifId: notifPayload.id,
-          title: notifPayload.title,
-          message: notifPayload.message,
-          type: notifPayload.type,
-          actionType: notifPayload.actionType || 'NONE',
-          targetUserId: notifPayload.targetUserId || 'ALL',
-          targetUserEmail: notifPayload.targetUserEmail || '',
-          createdAtMillis: notifPayload.createdAtMillis
-        })
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        console.warn(`[FCM] Push endpoint returned ${res.status}:`, errBody);
-      }
-    } catch (fcmErr) {
-      console.warn('[FCM] Failed to call send-notification endpoint:', fcmErr);
-    }
-  };
-
   const sendBroadcast = async (notif: Partial<Notification>, makeBanner = false) => {
     const createdAtMillis = Date.now();
 
@@ -3987,6 +3952,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const rejectReceipt = async (receiptId: string, reason: string) => {
     const target = receipts.find(r => r.receiptId === receiptId);
     if (!target) return;
+    const targetUid = target.userId || (students.find(s => s.email?.toLowerCase() === target.userEmail?.toLowerCase())?.uid || '');
     const updated: PaymentReceipt = {
       ...target,
       status: 'REJECTED',
@@ -3999,7 +3965,7 @@ export const AdminDataProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       message: `Your payment receipt of ?${target.amountPaid} was rejected. Reason: ${reason}. Please resubmit in the Profile tab.`,
       type: 'PAYMENT',
       actionType: 'NAV_PROFILE',
-      targetUserId: target.userId,
+      targetUserId: targetUid,
       targetUserEmail: target.userEmail
     });
     try {
