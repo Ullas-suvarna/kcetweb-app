@@ -164,6 +164,42 @@ export const CollegesTab: React.FC = () => {
     districtSelectValue !== '' &&
     districtOptions.some((d) => d.toLowerCase() === districtSelectValue.toLowerCase());
 
+  const DEFAULT_COLLEGE_TYPES: string[] = [
+    'Autonomous',
+    'Government',
+    'Private',
+    'Deemed University',
+    'Private University',
+  ];
+
+  const collegeTypeOptions = useMemo(() => {
+    const configured = (collegeRecControl.collegeTypes || [])
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const source = configured.length > 0 ? configured : DEFAULT_COLLEGE_TYPES;
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const t of source) {
+      const key = t.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(t);
+      }
+    }
+    return unique;
+  }, [collegeRecControl.collegeTypes]);
+
+  const isCustomConfiguredCollegeTypes = (collegeRecControl.collegeTypes || []).some((t) => t.trim().length > 0);
+  const collegeTypeSelectValue = useMemo(() => {
+    const trimmed = collegeType.trim();
+    if (!trimmed) return '';
+    const match = collegeTypeOptions.find((t) => t.toLowerCase() === trimmed.toLowerCase());
+    return match ?? trimmed;
+  }, [collegeType, collegeTypeOptions]);
+  const hasCurrentCollegeTypeInOptions =
+    collegeTypeSelectValue !== '' &&
+    collegeTypeOptions.some((t) => t.toLowerCase() === collegeTypeSelectValue.toLowerCase());
+
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
 
   // Edit Cutoffs Modal
@@ -586,13 +622,28 @@ export const CollegesTab: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">College Type</label>
-                <input
-                  type="text"
-                  value={collegeType}
+                <select
+                  value={collegeTypeSelectValue}
                   onChange={(e) => setCollegeType(e.target.value)}
-                  placeholder="Autonomous / Private / Government"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                />
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                >
+                  <option value="">Select College Type</option>
+                  {!hasCurrentCollegeTypeInOptions && collegeTypeSelectValue && (
+                    <option value={collegeTypeSelectValue}>
+                      {collegeTypeSelectValue} (Current)
+                    </option>
+                  )}
+                  {collegeTypeOptions.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">
+                  {isCustomConfiguredCollegeTypes
+                    ? 'Synced with app College Type Filter (Options & Custom → College Types).'
+                    : 'Showing default college types. Customize in Options & Custom → College Types.'}
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">Tuition Fee (₹/yr)</label>
