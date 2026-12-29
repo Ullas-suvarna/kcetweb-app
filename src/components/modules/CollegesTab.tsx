@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Plus,
@@ -25,6 +25,7 @@ import {
   AdminCustomControlButton,
   CUTOFF_CATEGORIES,
   DEMANDED_BRANCHES,
+  KARNATAKA_DISTRICTS,
 } from '../../types';
 
 // Image resize + Base64 compression matching Android ImageUtils.uriToBase64(maxDimension=1000, quality=80)
@@ -134,6 +135,34 @@ export const CollegesTab: React.FC = () => {
   const [notifyOnSave, setNotifyOnSave] = useState<boolean>(true);
   const [isSavingCollege, setIsSavingCollege] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const districtOptions = useMemo(() => {
+    const configured = (collegeRecControl.districts || [])
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const source = configured.length > 0 ? configured : [...KARNATAKA_DISTRICTS];
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const d of source) {
+      const key = d.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(d);
+      }
+    }
+    return unique;
+  }, [collegeRecControl.districts]);
+
+  const isCustomConfiguredDistricts = (collegeRecControl.districts || []).some((d) => d.trim().length > 0);
+  const districtSelectValue = useMemo(() => {
+    const trimmed = district.trim();
+    if (!trimmed) return '';
+    const match = districtOptions.find((d) => d.toLowerCase() === trimmed.toLowerCase());
+    return match ?? trimmed;
+  }, [district, districtOptions]);
+  const hasCurrentDistrictInOptions =
+    districtSelectValue !== '' &&
+    districtOptions.some((d) => d.toLowerCase() === districtSelectValue.toLowerCase());
 
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -532,13 +561,28 @@ export const CollegesTab: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">District / Location</label>
-                <input
-                  type="text"
-                  value={district}
+                <select
+                  value={districtSelectValue}
                   onChange={(e) => setDistrict(e.target.value)}
-                  placeholder="e.g. Bengaluru Urban"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                />
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                >
+                  <option value="">Select District / Location</option>
+                  {!hasCurrentDistrictInOptions && districtSelectValue && (
+                    <option value={districtSelectValue}>
+                      {districtSelectValue} (Current)
+                    </option>
+                  )}
+                  {districtOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">
+                  {isCustomConfiguredDistricts
+                    ? 'Synced with app District Filter (Options & Custom → Districts).'
+                    : 'Showing Karnataka districts. Customize in Options & Custom → Districts.'}
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">College Type</label>
