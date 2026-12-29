@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Plus,
@@ -19,6 +19,7 @@ import {
   BranchExplorerControlConfig,
   AdminCustomControlButton,
   CUTOFF_CATEGORIES,
+  KARNATAKA_DISTRICTS,
 } from '../../types';
 
 function compressImageToBase64(file: File, maxDim = 1000, quality = 0.8): Promise<string> {
@@ -201,6 +202,70 @@ export const BranchExplorerTab: React.FC = () => {
   const [entryCollegeCode, setEntryCollegeCode] = useState('');
   const [entryDistrict, setEntryDistrict] = useState('');
   const [entryCollegeType, setEntryCollegeType] = useState('');
+
+  const districtOptions = useMemo(() => {
+    const configured = (branchExplorerControl.districts || [])
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const source = configured.length > 0 ? configured : [...KARNATAKA_DISTRICTS];
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const d of source) {
+      const key = d.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(d);
+      }
+    }
+    return unique;
+  }, [branchExplorerControl.districts]);
+
+  const isCustomConfiguredDistricts = (branchExplorerControl.districts || []).some((d) => d.trim().length > 0);
+  const districtSelectValue = useMemo(() => {
+    const trimmed = entryDistrict.trim();
+    if (!trimmed) return '';
+    const match = districtOptions.find((d) => d.toLowerCase() === trimmed.toLowerCase());
+    return match ?? trimmed;
+  }, [entryDistrict, districtOptions]);
+  const hasCurrentDistrictInOptions =
+    districtSelectValue !== '' &&
+    districtOptions.some((d) => d.toLowerCase() === districtSelectValue.toLowerCase());
+
+  const DEFAULT_COLLEGE_TYPES: string[] = [
+    'Autonomous',
+    'Government',
+    'Private',
+    'Deemed University',
+    'Private University',
+  ];
+
+  const collegeTypeOptions = useMemo(() => {
+    const configured = (branchExplorerControl.collegeTypes || [])
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const source = configured.length > 0 ? configured : DEFAULT_COLLEGE_TYPES;
+    const seen = new Set<string>();
+    const unique: string[] = [];
+    for (const t of source) {
+      const key = t.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        unique.push(t);
+      }
+    }
+    return unique;
+  }, [branchExplorerControl.collegeTypes]);
+
+  const isCustomConfiguredCollegeTypes = (branchExplorerControl.collegeTypes || []).some((t) => t.trim().length > 0);
+  const collegeTypeSelectValue = useMemo(() => {
+    const trimmed = entryCollegeType.trim();
+    if (!trimmed) return '';
+    const match = collegeTypeOptions.find((t) => t.toLowerCase() === trimmed.toLowerCase());
+    return match ?? trimmed;
+  }, [entryCollegeType, collegeTypeOptions]);
+  const hasCurrentCollegeTypeInOptions =
+    collegeTypeSelectValue !== '' &&
+    collegeTypeOptions.some((t) => t.toLowerCase() === collegeTypeSelectValue.toLowerCase());
   const [entryNaac, setEntryNaac] = useState('');
   const [entryNirf, setEntryNirf] = useState('');
   const [entryTuition, setEntryTuition] = useState('');
@@ -773,26 +838,56 @@ export const BranchExplorerTab: React.FC = () => {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">District / Place</label>
-                <input
-                  type="text"
-                  value={entryDistrict}
+                <select
+                  value={districtSelectValue}
                   onChange={(e) => setEntryDistrict(e.target.value)}
-                  placeholder="e.g. Bengaluru Urban"
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                />
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Select District / Place</option>
+                  {!hasCurrentDistrictInOptions && districtSelectValue && (
+                    <option value={districtSelectValue}>
+                      {districtSelectValue} (Current)
+                    </option>
+                  )}
+                  {districtOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">
+                  {isCustomConfiguredDistricts
+                    ? 'Synced with app District Filter (Options & Custom → Districts).'
+                    : 'Showing Karnataka districts. Customize in Options & Custom → Districts.'}
+                </p>
               </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">College Type</label>
-                <input
-                  type="text"
-                  value={entryCollegeType}
+                <select
+                  value={collegeTypeSelectValue}
                   onChange={(e) => setEntryCollegeType(e.target.value)}
-                  placeholder="Autonomous"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold"
-                />
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Select Type</option>
+                  {!hasCurrentCollegeTypeInOptions && collegeTypeSelectValue && (
+                    <option value={collegeTypeSelectValue}>
+                      {collegeTypeSelectValue} (Current)
+                    </option>
+                  )}
+                  {collegeTypeOptions.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] font-semibold text-slate-400 mt-1">
+                  {isCustomConfiguredCollegeTypes
+                    ? 'Synced with app College Type Filter.'
+                    : 'Default types (customize in Options & Custom).'}
+                </p>
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">NAAC Grade</label>
